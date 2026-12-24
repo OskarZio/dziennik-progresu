@@ -581,7 +581,13 @@ function dayForecast(day, date){
     return `<li><strong>${esc(e.name||"(bez nazwy)")}</strong> <span class="muted num">${esc(what)}</span></li>`; }).join("");
 }
 const WD = ["Pn","Wt","Śr","Cz","Pt","So","Nd"];
+const WDL = ["Poniedziałek","Wtorek","Środa","Czwartek","Piątek","Sobota","Niedziela"];
 let CAL_UNDO = null;
+/* Which training belongs to which weekday (0 = Monday): a plan day id, "auto" (next in turn) or "" (rest). */
+function calWeek(){
+  const w = S.plan.calWeek, spread = { 1:[0], 2:[0,3], 3:[0,2,4], 4:[0,1,3,4], 5:[0,1,2,3,4], 6:[0,1,2,3,4,5] }[S.plan.days.length] || [0,1,2,3,4,5,6];
+  return WD.map((_, k) => { const v = w ? w[k] : (S.plan.days[spread.indexOf(k)]||{}).id; return v==="auto" || planDay(v) ? v : ""; });
+}
 function viewCalendar(){
   if(!S.plan.days.length) return `<section class="card"><h2>Kalendarz</h2><div class="empty">Najpierw ułóż dni treningowe, a potem rozłożysz je w kalendarzu. <button class="btn primary" data-tab="plan">Ułóż plan</button></div></section>`;
   const t = today(), sel = UI.calSel || t, month = UI.calMonth || sel.slice(0,7), ws = liveWorkouts();
@@ -594,7 +600,7 @@ function viewCalendar(){
     return `<button class="cal-d ${d.slice(0,7)!==month?"out":""} ${d===t?"today":""}" data-calsel="${d}" aria-pressed="${d===sel}" aria-label="${esc(say)}"><b>${+d.slice(8)}</b>${items.slice(0,2).join("")}${items.length>2?`<small>+${items.length-2}</small>`:""}</button>`; };
   const name = new Date(first+"T12:00:00").toLocaleDateString("pl-PL", { month:"long", year:"numeric" });
   const x = calDay(sel, ws), free = S.plan.days.filter(d=>!calOn(sel).includes(d.id));
-  const wd = UI.calWd || [0,2,4], weeks = UI.calWeeks || 8, from = UI.calFrom && UI.calFrom>=t ? UI.calFrom : t;
+  const week = calWeek(), weeks = UI.calWeeks || 8, from = UI.calFrom && UI.calFrom>=t ? UI.calFrom : t;
   return `
   <section class="card">
     <div class="row between cal-head"><button class="btn sm" data-calmon="-1" aria-label="Poprzedni miesiąc">‹</button><h2>${esc(name.charAt(0).toUpperCase()+name.slice(1))}</h2><button class="btn sm" data-calmon="1" aria-label="Następny miesiąc">›</button></div>
@@ -609,21 +615,21 @@ function viewCalendar(){
       <ul class="cal-ex">${dayForecast(d, sel<t?t:sel)}</ul>
       <div class="row"><button class="btn sm primary" data-calstart="${k}">${sel===t?"Zacznij trening":"Zrób dzisiaj"}</button><label class="row cal-mv"><span class="small muted">Przenieś na</span><input type="date" data-calmove="${k}" value="${sel}"></label><button class="btn sm ghost danger" data-calrm="${k}">Usuń</button></div></div>`; }).join("")}
     ${x.plan.length && sel>t ? `<p class="small muted" style="margin:0">Ciężary są liczone z tego, co masz zapisane dziś, więc po kolejnych treningach mogą się zmienić.</p>` : ""}
-    ${!x.done.length && !x.plan.length ? `<p class="small muted" style="margin:0">Nic tu jeszcze nie ma. Wybierz trening na ten dzień:</p>` : ""}
-    ${free.length ? `<div class="row">${free.map(d=>`<button class="btn sm" data-caladd="${sel}|${d.id}">+ ${esc(d.name)}</button>`).join("")}</div>` : ""}
+    ${!x.done.length && !x.plan.length ? `<p class="small muted" style="margin:0">Na ten dzień nic nie zaplanowano.</p>` : ""}
+    ${free.length ? `<span class="label">Przypisz trening do tego dnia</span><div class="row">${free.map(d=>`<button class="btn sm" data-caladd="${sel}|${d.id}">+ ${esc(d.name)}</button>`).join("")}</div>` : ""}
   </section>
   <section class="card">
     <h2>Rozłóż treningi</h2>
-    <p class="small muted" style="margin:0">Zaznacz, kiedy ćwiczysz. Dni z planu trafią do kalendarza po kolei: ${S.plan.days.map(d=>esc(d.name)).join(", ")} i od nowa.</p>
-    <div class="cal-wd" role="group" aria-label="Dni tygodnia">${WD.map((d,k)=>`<button class="btn" data-calwd="${k}" aria-pressed="${wd.includes(k)}">${d}</button>`).join("")}</div>
+    <p class="small muted" style="margin:0">Wybierz trening na każdy dzień tygodnia. „Po kolei” wstawia następny trening z planu.</p>
+    <div class="cal-wd">${WDL.map((d,k)=>`<label class="${week[k]?"on":""}"><span>${d}</span><select data-calwd="${k}"><option value="">Wolne</option>${S.plan.days.map(o=>`<option value="${esc(o.id)}" ${week[k]===o.id?"selected":""}>${esc(o.name)}</option>`).join("")}<option value="auto" ${week[k]==="auto"?"selected":""}>Po kolei</option></select></label>`).join("")}</div>
     <div class="set-grid"><label class="field"><span class="label">Od dnia</span><input type="date" id="cal-from" min="${t}" value="${from}"></label><label class="field"><span class="label">Ile tygodni</span><input type="text" data-num inputmode="numeric" id="cal-weeks" value="${weeks}"></label></div>
     <div class="row"><button class="btn primary" data-calfill>Rozłóż w kalendarzu</button>${CAL_UNDO?`<button class="btn" data-calundo>Cofnij</button>`:""}</div>
     <p class="small muted" style="margin:0">Zastąpi to treningi już zaplanowane w tym okresie. Zrobione treningi zostają.</p>
   </section>`;
 }
 function calFill(){
-  const wd = UI.calWd || [0,2,4], t = today(), from = UI.calFrom && UI.calFrom>=t ? UI.calFrom : t, weeks = UI.calWeeks || 8;
-  if(!wd.length){ toast("Zaznacz przynajmniej jeden dzień tygodnia."); return; }
+  const week = calWeek(), t = today(), from = UI.calFrom && UI.calFrom>=t ? UI.calFrom : t, weeks = UI.calWeeks || 8;
+  if(!week.some(Boolean)){ toast("Wybierz trening przynajmniej na jeden dzień tygodnia."); return; }
   CAL_UNDO = JSON.stringify(S.plan.cal||{});
   const ws = liveWorkouts(), end = addDays(from, weeks*7); let k = 0;
   // carry on the rotation after the last training done or planned before the start
@@ -632,19 +638,18 @@ function calFill(){
   if(at>=0) k = at+1;
   let n = 0;
   for(let d = from; d<end; d = addDays(d, 1)){
-    const hit = wd.includes((new Date(d+"T12:00:00").getDay()+6)%7) && !ws.some(w=>w.date===d && !w.sample);
-    calSet(d, hit ? [S.plan.days[k++ % S.plan.days.length].id] : []); if(hit) n++;
+    const what = week[(new Date(d+"T12:00:00").getDay()+6)%7], hit = what && !ws.some(w=>w.date===d && !w.sample);
+    calSet(d, hit ? [what==="auto" ? S.plan.days[k++ % S.plan.days.length].id : what] : []); if(hit) n++;
   }
   UI.calSel = null; UI.calMonth = from.slice(0,7); touchPlan(); render(); window.scrollTo(0,0);
   toast(`Zaplanowano ${n} ${plural(n,"trening","treningi","treningów")}`);
 }
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-calsel],[data-calmon],[data-calgo],[data-caladd],[data-calrm],[data-calstart],[data-calwd],[data-calfill],[data-calundo]"); if(!el) return;
+  const el = e.target.closest("[data-calsel],[data-calmon],[data-calgo],[data-caladd],[data-calrm],[data-calstart],[data-calfill],[data-calundo]"); if(!el) return;
   const d = el.dataset;
   if(d.calsel){ UI.calSel = d.calsel; UI.calMonth = d.calsel.slice(0,7); }
   else if(d.calmon){ const c = new Date((UI.calMonth || (UI.calSel||today()).slice(0,7))+"-15T12:00:00"); c.setMonth(c.getMonth() + +d.calmon); UI.calMonth = c.toISOString().slice(0,7); }
   else if(d.calgo){ UI.tab = "cal"; UI.calSel = d.calgo; UI.calMonth = null; }
-  else if(d.calwd){ const k = +d.calwd, l = UI.calWd || [0,2,4]; UI.calWd = l.includes(k) ? l.filter(v=>v!==k) : l.concat(k).sort(); }
   else if("calfill" in d){ calFill(); return; }
   else if("calundo" in d){ S.plan.cal = JSON.parse(CAL_UNDO); CAL_UNDO = null; touchPlan(); toast("Przywrócono poprzedni kalendarz"); }
   else {
@@ -659,7 +664,8 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", e => {
   const t = e.target;
-  if(t.id==="cal-from"){ UI.calFrom = t.value; saveLocal(); }
+  if(t.dataset.calwd){ const w = calWeek(); w[+t.dataset.calwd] = t.value; S.plan.calWeek = w; t.closest("label").classList.toggle("on", !!t.value); touchPlan(); }
+  else if(t.id==="cal-from"){ UI.calFrom = t.value; saveLocal(); }
   else if(t.id==="cal-weeks"){ UI.calWeeks = Math.min(52, Math.max(1, Math.round(num(t.value)||8))); t.value = UI.calWeeks; saveLocal(); }
   else if(t.dataset.calmove && t.value){ const [date, id] = t.dataset.calmove.split("|"); if(t.value===date) return; calMove(date, t.value, id); CAL_UNDO = null; UI.calSel = t.value; UI.calMonth = null; touchPlan(); render(); toast(`Przeniesiono na ${fmtDate(t.value)}`); }
 });
