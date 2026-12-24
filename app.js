@@ -52,7 +52,7 @@ if(!S.friends) S.friends = [];
 /* Progression knobs: method, step in kg or %, how many good sessions before adding load,
    automatic deload after a stall, plate rounding, target RIR, and an optional week-by-week cycle. */
 const SETTINGS_DEFAULTS = () => ({ prog:"drop", tempo:"2010", theme:{ mode:"auto", accent:"", bg:"" }, bands: DEFAULT_BANDS.map(b=>({...b})),
-  incUnit:"kg", incPct:2.5, needOk:1, deloadAfter:0, deloadPct:10, round:1.25, rirTarget:2, maxSetsAdd:2, period:{ on:false, start:"", weeks:[] } });
+  incUnit:"kg", incPct:2.5, needOk:1, deloadAfter:0, deloadPct:10, round:1.25, rirTarget:2, maxSetsAdd:2, details:false, period:{ on:false, start:"", weeks:[] } });
 S.settings = Object.assign(SETTINGS_DEFAULTS(), S.settings||{});
 if(!S.settings.theme) S.settings.theme = { mode:"auto", accent:"", bg:"" };
 if(!S.settings.tempo) S.settings.tempo = "2010";
@@ -731,10 +731,10 @@ function viewWorkout(w){
     </div>
     ${periodWeek(w.date) ? `<div class="row"><span class="chip accent wk">${weekLabel(periodWeek(w.date))}</span></div>` : ""}
     <div class="row between">
-      <div class="seg" role="group" aria-label="Widok">${[["list","☰ Lista"],["detail","Szczegóły"]].map(([k,l])=>`<button data-wview="${k}" aria-pressed="${(UI.wview||"list")===k}">${l}</button>`).join("")}</div>
+      ${!S.settings.details ? "" : `<div class="seg" role="group" aria-label="Widok">${[["list","☰ Lista"],["detail","Szczegóły"]].map(([k,l])=>`<button data-wview="${k}" aria-pressed="${(UI.wview||"list")===k}">${l}</button>`).join("")}</div>`}
       <button class="btn sm" data-textentry>✍ Dodaj z listy</button>
     </div>
-    ${(UI.wview||"list")==="list" ? `<p class="small muted" style="margin:0">Dotknij ✓, gdy zrobisz serię: puste powtórzenia uzupełnią się celem. Numer serii otwiera ocenę, zmęczenie, uwagi i film.</p>` : ""}
+    ${!detailView() ? `<p class="small muted" style="margin:0">Dotknij ✓, gdy zrobisz serię: puste powtórzenia uzupełnią się celem. ${S.settings.details ? "Numer serii otwiera ocenę, zmęczenie, uwagi i film." : "Kamera przy numerze serii dodaje film."}</p>` : ""}
     ${w.sample?'<div class="banner warn">To przykładowy trening. Usuń przykłady w zakładce Statystyki.</div>':""}
   </section>
   ${w.exercises.map((ex,i)=>exCard(w,ex,i)).join("")}
@@ -780,14 +780,14 @@ function renameEx(i){
 function exCard(w, ex, i){
   const prev = previousEx(keyOf(ex), w.date, w.id);
   const prevTxt = prev ? `Ostatnio (${fmtDate(prev.w.date)}): ${prev.ex.sets.filter(s=>setDone(prev.ex,s)).map(s=>fmtSet(prev.ex,s)).join(", ")}` : "Pierwszy raz to ćwiczenie";
-  return `<section class="card excard ${UI.wview==="detail"?"":"compact"}" data-ex="${i}">
+  return `<section class="card excard ${detailView()?"":"compact"}" data-ex="${i}">
     <div class="ex-head">
       <div style="flex:1 1 220px;min-width:0">${UI.editName===i ? nameEditor(ex, i) : `<div class="row" style="gap:8px">${ex.slot?`<span class="chip accent">${esc(ex.slot)}</span>`:""}<h3>${esc(ex.name)}</h3><span class="chip exn ${exDone(ex)>=ex.sets.length&&ex.sets.length?"up":""}" data-exn="${i}">${exDone(ex)}/${ex.sets.length}</span><button class="btn sm ghost" data-editname="${i}" aria-label="Zmień nazwę ćwiczenia" title="Zmień nazwę">✎</button></div>`}<div class="small muted num">${goalText(ex)}</div>
         ${ex.alts ? `<button class="btn sm" style="margin-top:6px" data-swap="${i}">⇄ Zamień wariant</button>`:""}</div>
       <div class="lasttime num">${esc(prevTxt)}</div>
     </div>
     ${ex.hint?`<div class="banner info">${ICON.info}<span>Ustawione z progresją: ${esc(ex.hint)}.</span></div>`:""}
-    ${UI.wview==="detail" ? `<div class="sets">${ex.sets.map((s,j)=>setRow(ex,s,i,j)).join("")}</div>` : `<div class="lsets">${listHead(ex)}${ex.sets.map((s,j)=>listRow(ex,s,i,j)).join("")}</div>`}
+    ${detailView() ? `<div class="sets">${ex.sets.map((s,j)=>setRow(ex,s,i,j)).join("")}</div>` : `<div class="lsets">${listHead(ex)}${ex.sets.map((s,j)=>listRow(ex,s,i,j)).join("")}</div>`}
     <div class="row"><button class="btn sm" data-addset="${i}">+ Seria</button>${ex.sets.length>1?`<button class="btn sm ghost" data-rmset="${i}">− Usuń ostatnią</button>`:""}</div>
     <div data-sum="${i}">${exSummary(w, ex)}</div>
   </section>`;
@@ -819,7 +819,7 @@ function setRow(ex, s, i, j){
 }
 function setExtras(ex, s, i, j){
   const t = typeOf(ex);
-  if(t==="hs") return `<div class="full set-tools">
+  if(t==="hs" || !S.settings.details) return `<div class="full set-tools">
       ${s.video ? `<button class="btn sm" data-sticker="${i}.${j}">${ICON.cam} Film i naklejka</button><button class="btn sm ghost danger" data-rmvid="${i}.${j}">Usuń film</button>`
         : `<label class="btn sm">${ICON.cam} Dodaj film<input type="file" accept="video/*" data-video="${i}.${j}" hidden></label>`}
       ${s.video && s.insta && s.insta.ok ? '<span class="chip up">🎥 Na Insta</span>' : ""}</div>`;
@@ -849,7 +849,9 @@ function listHead(ex){
 function listRow(ex, s, i, j){
   const t = typeOf(ex), done = setDone(ex, s), id = `${i}.${j}`, open = UI.openSet===id;
   const marks = (s.note?"✎":"") + (s.video?"🎥":"") + (s.rate?"★":"");
-  const no = `<button type="button" class="lno ${open?"on":""}" data-more="${id}" aria-label="Szczegóły serii ${j+1}" aria-expanded="${open}"><b class="num">${j+1}</b><small>${marks || "⋯"}</small></button>`;
+  const no = !S.settings.details && !s.video
+    ? `<label class="lno vid" aria-label="Dodaj film do serii ${j+1}" title="Dodaj film"><b class="num">${j+1}</b>${ICON.cam}<input type="file" accept="video/*" data-video="${id}" hidden></label>`
+    : `<button type="button" class="lno ${open?"on":""}" data-more="${id}" aria-label="Szczegóły serii ${j+1}" aria-expanded="${open}"><b class="num">${j+1}</b><small>${(S.settings.details ? marks : "🎥") || "⋯"}</small></button>`;
   let cells;
   if(t==="hs") cells = `<button class="btn hs-done ${done?"on":""} lwide" data-hsdone="${id}" aria-pressed="${done}">${done?"✓ Seria zrobiona":"Zaznacz serię"}</button>`;
   else {
@@ -860,6 +862,8 @@ function listRow(ex, s, i, j){
   }
   return `<div class="lrow ${t} ${done?"done":""}" data-set="${id}">${no}${cells}${open ? `<div class="ldet">${setExtras(ex, s, i, j)}</div>` : ""}</div>`;
 }
+/* Rating, fatigue, notes and the card view are optional extras, off unless switched on in settings. */
+function detailView(){ return !!S.settings.details && UI.wview==="detail"; }
 function exDone(ex){ return ex.sets.filter(s=>setDone(ex,s)).length; }
 function workoutProgress(w){ let d=0, n=0; for(const ex of w.exercises){ n += ex.sets.length; d += exDone(ex); } return { d, n }; }
 function updateProgress(){
@@ -977,6 +981,8 @@ function viewSettings(){
   <section class="card">
     <h2>Ustawienia</h2>
     <label class="field" style="max-width:240px"><span class="label">Twoje imię</span><input type="text" id="my-name" value="${esc(S.name)}" placeholder="np. Oz"></label>
+    <label class="row switch"><input type="checkbox" id="set-details" ${st.details?"checked":""}><span>Szczegóły serii</span></label>
+    <p class="small muted" style="margin:0">Ocena, zmęczenie, uwagi techniczne i widok „Szczegóły” na treningu. Wyłączenie tylko je chowa, wpisane dane zostają.</p>
     <h3>Progresja i przeciążenie</h3>
     <label class="field"><span class="label">System progresji</span>
       <select data-st="prog">${Object.entries(PROG).map(([k,v])=>`<option value="${k}" ${st.prog===k?"selected":""}>${v}</option>`).join("")}</select></label>
@@ -1393,6 +1399,7 @@ document.addEventListener("input", e => {
     if(t.tagName==="SELECT") render(); return; }
   if(d.pw){ const [k, f] = [+t.closest("[data-week]").dataset.week, d.pw]; const wk = S.settings.period.weeks[k]; wk[f] = f==="name" ? t.value : f==="deload" ? t.checked : (num(t.value) ?? 0);
     S.settings.updatedAt = Date.now(); saveLocal(); queueAthlete(); if(f==="deload") render(); return; }
+  if(t.id==="set-details"){ S.settings.details = t.checked; UI.openSet = null; S.settings.updatedAt = Date.now(); saveLocal(); queueAthlete(); return; }
   if(t.id==="period-on"){ const p = S.settings.period; p.on = t.checked; if(p.on && !p.weeks.length) p.weeks = PERIOD_TEMPLATES.up31.weeks.map(w=>({...w})); if(p.on && !p.start) p.start = mondayOf(today()); S.settings.updatedAt = Date.now(); saveLocal(); queueAthlete(); render(); return; }
   if(t.id==="period-start"){ S.settings.period.start = t.value; S.settings.updatedAt = Date.now(); saveLocal(); queueAthlete(); render(); return; }
   if(t.id==="te-text"){ teDraftPreview(); return; }
