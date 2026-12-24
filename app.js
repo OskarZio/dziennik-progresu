@@ -285,7 +285,9 @@ function setSync(state, text){
 }
 async function initSync(){
   Sync.configured = !!(CFG.supabaseUrl && CFG.supabaseAnonKey && window.supabase);
-  if(!Sync.configured){ setSync("off","Tylko to urządzenie"); return; }
+  if(!Sync.configured){
+    if(CFG.supabaseUrl && CFG.supabaseAnonKey) Sync.lastError = "Nie udało się wczytać modułu logowania. Dotknij ↻ u góry, żeby odświeżyć aplikację.";
+    setSync("off","Tylko to urządzenie"); softRender(); return; }
   if(!/^https:\/\/.+\.supabase\.co\/?$/.test(CFG.supabaseUrl)){ Sync.configured = false; Sync.lastError = "W config.js pole supabaseUrl musi być adresem w stylu https://xxxx.supabase.co"; setSync("off","Błąd konfiguracji"); return; }
   try{
     Sync.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth:{ persistSession:true, autoRefreshToken:true } });
@@ -293,6 +295,7 @@ async function initSync(){
     onAuth(data.session);
   }catch(e){ Sync.configured = false; Sync.lastError = "Nie udało się połączyć z Supabase: " + ((e && e.message) || e); setSync("off","Błąd konfiguracji"); softRender(); return; }
   softRender();
+  if(!Sync.uid) checkGoogle();
   Sync.sb.auth.onAuthStateChange((_e, session) => onAuth(session));
   document.addEventListener("visibilitychange", () => { if(document.visibilityState==="visible") pull(); });
   window.addEventListener("online", () => pull());
@@ -365,6 +368,25 @@ function schedule(key, fn){
 }
 function touchWorkout(w){ w.updatedAt = Date.now(); saveLocal(); queueWorkout(w.id); queueAthlete(); }
 function touchPlan(){ S.plan.updatedAt = Date.now(); S.samplePlan = false; saveLocal(); queueAthlete(); }
+/* Google sign-in shows only once the provider is switched on in Supabase, so the button never leads to an error page. */
+async function checkGoogle(){
+  try{ const r = await fetch(CFG.supabaseUrl.replace(/\/$/,"") + "/auth/v1/settings", { headers:{ apikey:CFG.supabaseAnonKey } });
+    const j = await r.json(); const on = !!(j.external && j.external.google);
+    if(on !== !!Sync.google){ Sync.google = on; if(UI.tab==="settings" && !Sync.uid) softRender(); } }catch(e){ /* offline: keep the other sign-in options */ }
+}
+async function googleSignIn(){
+  const r = await Sync.sb.auth.signInWithOAuth({ provider:"google", options:{ redirectTo: location.origin + location.pathname } });
+  if(r.error) $("#auth-msg").textContent = r.error.message;
+}
+/* Passwordless: Supabase e-mails a one-time link; opening it signs in on that device. */
+async function magicLink(){
+  const email = $("#auth-email").value.trim(), msg = $("#auth-msg");
+  if(!/^\S+@\S+\.\S+$/.test(email)){ msg.textContent = "Wpisz swój e-mail, a wyślę link do logowania."; $("#auth-email").focus(); return; }
+  msg.textContent = "Wysyłam link…";
+  const r = await Sync.sb.auth.signInWithOtp({ email, options:{ emailRedirectTo: location.origin + location.pathname } });
+  msg.textContent = r.error ? (/rate|seconds/i.test(r.error.message) ? "Za dużo prób. Poczekaj minutę i spróbuj znowu." : r.error.message)
+    : "Link wysłany. Zaloguje Cię w przeglądarce, w której go otworzysz. W aplikacji z ekranu początkowego iPhone’a zaloguj się hasłem.";
+}
 async function signIn(mode){
   const email = $("#auth-email").value.trim(), password = $("#auth-pass").value;
   const msg = $("#auth-msg");
@@ -1139,11 +1161,13 @@ function accountCard(){
   if(Sync.uid) return `<section class="card"><div class="row between"><div><h3>Konto</h3><div class="small muted">${esc(Sync.user && Sync.user.email)}</div></div><button class="btn sm" data-signout>Wyloguj</button></div>${status}</section>`;
   return `<section class="card"><h3>Zaloguj się, żeby synchronizować</h3>
     <p class="small muted" style="margin:0">To samo konto na iPhonie i komputerze. Brat zakłada swoje własne.</p>
+    ${Sync.google ? `<button class="btn primary" type="button" data-google style="justify-content:center">Zaloguj przez Google (Gmail)</button>` : ""}
     <form id="auth-form" class="row" style="align-items:end">
       <label class="field" style="flex:1 1 200px"><span class="label">E-mail</span><input type="email" id="auth-email" autocomplete="email" style="background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%"></label>
       <label class="field" style="flex:1 1 160px"><span class="label">Hasło</span><input type="password" id="auth-pass" autocomplete="current-password" style="background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%"></label>
       <button class="btn primary" type="submit">Zaloguj</button><button class="btn" type="button" data-signup>Załóż konto</button>
-    </form><div class="small muted" id="auth-msg" role="status"></div></section>`;
+    </form>
+    <div class="row"><button class="btn" type="button" data-magic>✉ Wyślij link logowania na e-mail</button><span class="small muted">Bez hasła: wpisz tylko e-mail.</span></div><div class="small muted" id="auth-msg" role="status"></div></section>`;
 }
 function encodeCode(){ const s = mySummary(); return "DP1:" + btoa(unescape(encodeURIComponent(JSON.stringify({ name:s.name, workouts:s.workouts, last:s.last, gains:s.gains, achievements:s.achievements.slice(0,15) })))); }
 function decodeCode(t){ t = t.trim(); if(!t.startsWith("DP1:")) throw 0; const o = JSON.parse(decodeURIComponent(escape(atob(t.slice(4))))); if(!o || typeof o.name!=="string" || !Array.isArray(o.gains)) throw 0;
@@ -1340,6 +1364,8 @@ document.addEventListener("click", async e => {
   if("allach" in d){ UI.allAch = !UI.allAch; render(); return; }
   if("hideinstall" in d){ UI.hideInstall = true; render(); return; }
   if("signup" in d){ signIn("up"); return; }
+  if("google" in d){ googleSignIn(); return; }
+  if("magic" in d){ magicLink(); return; }
   if("signout" in d){ await Sync.sb.auth.signOut(); render(); return; }
   if("export" in d){ saveFile(`dziennik-progresu-${today()}.json`, new Blob([JSON.stringify(S,null,1)],{type:"application/json"})); return; }
 });

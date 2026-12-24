@@ -1,8 +1,8 @@
 // Offline support: app files are served network-first so updates show up right away,
 // with the cached copy as the fallback when the gym has no signal.
-const CACHE = "dp-v11";
+const CACHE = "dp-v12";
 const SHELL = ["./", "index.html", "app.js", "config.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-maskable.png",
-  "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"];
+  "vendor/supabase.js"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -23,6 +23,7 @@ self.addEventListener("fetch", e => {
         caches.open(CACHE).then(c => c.put(req, copy));
       }
       return res;
-    }).catch(() => caches.match(req).then(r => r || caches.match("index.html")))
+    // Only page loads fall back to the app shell; a missing script must fail as a script, not arrive as HTML.
+    }).catch(() => caches.match(req).then(r => r || (req.mode === "navigate" ? caches.match("index.html") : Response.error())))
   );
 });
