@@ -606,14 +606,17 @@ function buildEx(pe, date, alts){
   let base = pe.weight, band = pe.band ?? 0, secGoal = pe.secGoal || 20, sets = pe.sets, goalReps = method==="keep" ? pe.repMax : pe.repMin;
   const hints = [];
   const prev = previousEx(key, date+"~", null);
+  // A start value changed in the plan after the last workout beats what that workout would suggest.
+  const edited = !!prev && (pe.startAt||0) > (prev.w.createdAt||0);
   if(prev){
-    const pex = prev.ex, sg = judge(pex);
+    const pex = prev.ex, sg = edited || typeOf(pex)!==t ? null : judge(pex);
     if(method==="sets") sets = Math.max(pe.sets, pex.progSets ?? pex.targetSets ?? pe.sets);
-    if(t==="weight") base = baseOf(pex);
-    if(t==="band"){ const bs = pex.sets.filter(s=>setDone(pex,s)).map(s=>s.b??0); band = bs.length ? Math.max(...bs) : band; }
-    if(t==="time") secGoal = pex.secGoal || secGoal;
+    const same = !edited && typeOf(pex)===t;
+    if(same && t==="weight") base = baseOf(pex);
+    if(same && t==="band"){ const bs = pex.sets.filter(s=>setDone(pex,s)).map(s=>s.b??0); band = bs.length ? Math.max(...bs) : band; }
+    if(same && t==="time") secGoal = Math.max(pex.secGoal||0, secGoal);
     const minR = Math.min(...pex.sets.filter(s=>setDone(pex,s)).map(s=>s.r||0));
-    goalReps = t==="time"||t==="hs" ? null : Math.min(pe.repMax, Math.max(pe.repMin, (isFinite(minR)?minR:pe.repMin-1)+1));
+    goalReps = t==="time"||t==="hs" ? null : !same ? goalReps : Math.min(pe.repMax, Math.max(pe.repMin, (isFinite(minR)?minR:pe.repMin-1)+1));
     let up = sg && sg.kind==="up";
     const need = Math.max(1, st.needOk||1);
     if(up && need>1 && !sg.addSet){
@@ -645,6 +648,17 @@ function buildEx(pe, date, alts){
     sets: Array.from({length:sets}, () => t==="hs" ? { ok:false, note:"", video:null } : t==="time" ? { sec:null, rate:null, fat:null, note:"", video:null }
       : t==="band" ? { b:band, r:null, rir:null, rate:null, fat:null, note:"", video:null }
       : { w:weight, r:null, rir:null, rate:null, fat:null, note:"", video:null }) };
+}
+
+/* Plan changes reach the workout in progress too, as long as nothing has been logged for that exercise. */
+function planToWorkout(pe){
+  const w = UI.activeId && S.workouts[UI.activeId]; if(!w || w.deleted) return;
+  let hit = false;
+  w.exercises.forEach((x, i) => {
+    if(x.exId!==pe.id || keyOf(x)!==keyOf(pe) || x.sets.some(s=>setDone(x, s) || s.video || s.note)) return;
+    w.exercises[i] = buildEx(pe, w.date, x.alts); hit = true;
+  });
+  if(hit) touchWorkout(w);
 }
 
 /* ---------- typing a workout as a list ----------
@@ -1561,8 +1575,9 @@ document.addEventListener("input", e => {
   if(d.pd){ const di = +t.closest("[data-day]").dataset.day; S.plan.days[di].name = t.value; touchPlan(); return; }
   if(d.pe){ const [di,ei] = t.closest("[data-pex]").dataset.pex.split(".").map(Number); const ex = S.plan.days[di].exercises[ei]; ex[d.pe] = (d.pe==="name"||d.pe==="prog"||d.pe==="type"||d.pe==="slot"||d.pe==="tempo"||d.pe==="incUnit") ? t.value : (num(t.value) ?? 0);
     if(d.pe==="prog"||d.pe==="incUnit"){ const fresh = t.value==="cycle" && !ex.cycle; if(fresh) ex.cycle = newCycle(ex); touchPlan(); render(); if(fresh) openCycle(di, ei); return; }
-    if(d.pe==="type"){ if(t.value==="time"){ ex.secGoal = ex.secGoal||20; ex.secInc = ex.secInc||5; } if(t.value==="band" && ex.band==null) ex.band = 0; touchPlan(); render(); return; }
-    touchPlan(); return; }
+    if(d.pe==="type"){ if(t.value==="time"){ ex.secGoal = ex.secGoal || (ex.repMax && ex.repMax!==12 ? ex.repMax : 20); ex.secInc = ex.secInc||5; } if(t.value==="band" && ex.band==null) ex.band = 0; touchPlan(); planToWorkout(ex); render(); return; }
+    if(d.pe==="weight"||d.pe==="band"||d.pe==="secGoal") ex.startAt = Date.now();
+    touchPlan(); if(d.pe!=="name" && d.pe!=="slot") planToWorkout(ex); return; }
   if(d.bf){ const k = +t.closest("[data-band]").dataset.band; S.settings.bands[k][d.bf] = t.value; S.settings.updatedAt = Date.now(); saveLocal(); queueAthlete(); return; }
   if(d.st){ const k = d.st; S.settings[k] = (k==="prog"||k==="incUnit") ? t.value : (num(t.value) ?? 0); S.settings.updatedAt = Date.now(); saveLocal(); queueAthlete();
     if(t.tagName==="SELECT") render(); return; }
