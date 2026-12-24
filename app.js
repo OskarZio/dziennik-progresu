@@ -14,7 +14,7 @@ const fmtDate = iso => { const d=new Date(iso+"T12:00:00"); return d.getDate()+"
 const dow = iso => DAYS[new Date(iso+"T12:00:00").getDay()];
 const e1rm = (w,r) => (w && r) ? w*(1+r/30) : 0;
 const plural = (n, a, b, c) => n===1 ? a : (n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20)) ? b : c;
-const store = { get(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };
+const store = { get(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ return false; } } };
 
 const ICON = {
   train:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 7v10M3 9v6M18 7v10M21 9v6M6 12h12"/></svg>',
@@ -58,7 +58,7 @@ if(!S.settings.theme) S.settings.theme = { mode:"auto", accent:"", bg:"" };
 if(!S.settings.tempo) S.settings.tempo = "2010";
 let UI = Object.assign({ tab:"train", activeId:null, statEx:null }, store.get("dp.ui")||{});
 UI.editName = null;
-const saveLocal = () => { store.set("dp.state", S); store.set("dp.ui", UI); };
+const saveLocal = () => { const ok = store.set("dp.state", S); store.set("dp.ui", UI); return ok; };
 
 const liveWorkouts = () => Object.values(S.workouts).filter(w=>!w.deleted).sort((a,b)=> a.date===b.date ? (a.createdAt||0)-(b.createdAt||0) : a.date<b.date?-1:1);
 const findPlanEx = id => { for(const d of S.plan.days) for(const e of d.exercises) if(e.id===id) return e; return null; };
@@ -1034,7 +1034,7 @@ function planExRow(e, di, ei){
     <div class="plan-fields">${fields}${cyc ? progSel.replace(/<label class="field"><span class="label">Krok w[\s\S]*$/, "") : progSel}</div>${cycBox}
     <div class="row between">
       <span class="small muted">${mates.length ? `🔁 Wymienne z: ${esc(mates.map(m=>m.name||"(bez nazwy)").join(", "))}. Co trening na zmianę.` : ""}</span>
-      <button class="btn sm" data-addvar="${di}.${ei}">+ Wariant wymienny</button>
+      <div class="row"><button class="btn sm" data-addvar="${di}.${ei}">+ Wariant wymienny</button><button class="btn sm primary" data-saveex="${di}.${ei}">Zapisz ćwiczenie</button></div>
     </div>
   </div>`;
 }
@@ -1679,6 +1679,30 @@ document.addEventListener("input", e => {
 });
 applyTheme();
 document.addEventListener("submit", e => { if(e.target.id==="auth-form"){ e.preventDefault(); signIn("in"); } });
+/* Fields save as you type; this button confirms it: stores the plan now, waits for the account and says where it landed. */
+async function savePlanEx(btn){
+  const [di, ei] = btn.dataset.saveex.split(".").map(Number), ex = S.plan.days[di].exercises[ei];
+  if(!(ex.name||"").trim()){ toast("Wpisz nazwę ćwiczenia, żeby je zapisać."); focusEnd(`[data-pex="${di}.${ei}"] [data-pe="name"]`); return; }
+  btn.disabled = true; btn.textContent = "Zapisuję…"; Sync.lastError = null;
+  touchPlan();
+  const local = saveLocal(), account = !!(Sync.sb && Sync.uid);
+  if(account){ const until = Date.now() + 8000; while((Sync.pending.has("a") || Sync.writing.has("a")) && Date.now() < until) await new Promise(r=>setTimeout(r,150)); }
+  const cloud = account && !Sync.lastError && !Sync.pending.has("a") && !Sync.writing.has("a");
+  toast(cloud ? `Zapisano na koncie: ${ex.name}` : !local ? "Nie udało się zapisać: brak miejsca w przeglądarce albo tryb prywatny." : account ? "Zapisano na tym urządzeniu. Na konto zapiszę, gdy wróci połączenie." : `Zapisano na tym urządzeniu: ${ex.name}`);
+  btn.disabled = false; btn.textContent = local || cloud ? "✓ Zapisano" : "Zapisz ćwiczenie";
+  setTimeout(() => { btn.textContent = "Zapisz ćwiczenie"; }, 2500);
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-saveex]"); if(b) savePlanEx(b); });
+/* The app open in a second tab: take over what is newer there, so this tab never writes an old plan back. */
+window.addEventListener("storage", e => {
+  if(e.key!=="dp.state" || !e.newValue) return;
+  let o; try{ o = JSON.parse(e.newValue); }catch(err){ return; }
+  let changed = false;
+  if(o.plan && (o.plan.updatedAt||0) > (S.plan.updatedAt||0)){ S.plan = o.plan; S.samplePlan = o.samplePlan; changed = true; }
+  if(o.settings && (o.settings.updatedAt||0) > (S.settings.updatedAt||0)){ S.settings = o.settings; applyTheme(); changed = true; }
+  for(const w of Object.values(o.workouts||{})) if(!S.workouts[w.id] || (w.updatedAt||0) > (S.workouts[w.id].updatedAt||0)){ S.workouts[w.id] = w; changed = true; }
+  if(changed) softRender();
+});
 /* Refresh: finish pending saves, fetch a newer app version if there is one, reload. */
 async function refreshAll(){
   const btn = $("#refresh"); if(btn) btn.classList.add("spin");
