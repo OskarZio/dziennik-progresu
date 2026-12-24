@@ -1,6 +1,8 @@
 
 (function(){
 "use strict";
+/* index.html loads app.js?v=N; raise N there and in sw.js with every release. */
+const VERSION = ((document.currentScript && document.currentScript.src.match(/[?&]v=(\d+)/)) || [])[1] || "?";
 /* ---------- helpers ---------- */
 const $ = (s, el=document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1324,6 +1326,7 @@ function viewSettings(){
     <div class="row"><button class="btn sm" data-addband>+ Guma</button></div>
   </section>
   <section class="card">
+    <p class="small muted" style="margin:0">Wersja aplikacji: ${VERSION}</p>
     <h3>Kopia zapasowa</h3>
     <p class="small muted" style="margin:0">Treningi zapisują się na tym urządzeniu${Sync.uid?" i na Twoim koncie, więc są też na iPhonie i komputerze":""}. Filmy zostają w Zdjęciach na telefonie. Aplikacja pamięta tylko miniaturę i datę, więc nie zajmują miejsca w bazie.</p>
     <div class="row"><button class="btn" data-export>Pobierz kopię (JSON)</button><label class="btn">Wczytaj kopię<input type="file" accept="application/json,.json" id="import" hidden></label></div>
@@ -1830,6 +1833,7 @@ async function refreshAll(){
   const until = Date.now() + 5000;
   while((Sync.pending.size || Sync.writing.size) && Date.now() < until) await new Promise(r=>setTimeout(r,200));
   try{ const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if(reg) await reg.update(); }catch(e){}
+  try{ await Promise.all(["./", "app.js", "config.js"].map(u => fetch(u, { cache:"reload" }))); }catch(e){}
   location.reload();
 }
 document.addEventListener("click", e => { if(e.target.closest("#refresh")){ refreshAll(); return; } });
