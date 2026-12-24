@@ -67,7 +67,7 @@ const allExercises = () => { const m=new Map(); for(const d of S.plan.days) for(
 /* ---------- training logic ---------- */
 /* "hs" (handstand practice) only counts sets: each set is ticked as done, nothing else is logged.
    Three kinds of exercise: with weight (kg), with an assistance band, or held for time (handstand). */
-const TYPES = { weight:"Ciężar (kg)", band:"Guma (odciążenie)", time:"Na czas (sekundy)", hs:"Stanie na rękach (serie)" };
+const TYPES = { weight:"Ciężar (kg)", band:"Guma (odciążenie)", time:"Sekundy (na czas)", hs:"Stanie na rękach (serie)" };
 const bands = () => S.settings.bands;
 const bandName = i => i==null ? "–" : i >= bands().length ? "Bez gumy" : (bands()[i] ? bands()[i].name : "Guma " + (i+1));
 const typeOf = ex => ex.type || "weight";
@@ -909,11 +909,11 @@ function setRow(ex, s, i, j){
     </div>
   </div>`;
   const main = t==="time"
-    ? `<label class="field" style="grid-column:span 3"><span class="label">Sekundy</span><input type="number" inputmode="numeric" data-sf="sec" value="${s.sec??""}" placeholder="cel ${ex.secGoal||""} s"></label>`
+    ? `<label class="field" style="grid-column:span 3"><span class="label">Sekundy</span><input type="text" data-num inputmode="numeric" data-sf="sec" value="${s.sec??""}" placeholder="cel ${ex.secGoal||""} s"></label>`
     : `${t==="band" ? `<label class="field"><span class="label">Guma</span>${bandSelect('data-sf="b"', s.b)}</label>`
-                    : `<label class="field"><span class="label">kg</span><input type="number" inputmode="decimal" step="0.25" data-sf="w" value="${s.w??""}"></label>`}
-       <label class="field"><span class="label">Powt.</span><input type="number" inputmode="numeric" data-sf="r" value="${s.r??""}" placeholder="${s.goal!=null ? s.goal+(s.plus?"+":"") : ex.goalReps || (ex.repMin+"–"+ex.repMax)}"></label>
-       <label class="field"><span class="label">RIR</span><input type="number" inputmode="numeric" min="0" max="10" data-sf="rir" value="${s.rir??""}" placeholder="0–5"></label>`;
+                    : `<label class="field"><span class="label">kg</span><input type="text" data-num inputmode="decimal" step="0.25" data-sf="w" value="${s.w??""}"></label>`}
+       <label class="field"><span class="label">Powt.</span><input type="text" data-num inputmode="numeric" data-sf="r" value="${s.r??""}" placeholder="${s.goal!=null ? s.goal+(s.plus?"+":"") : ex.goalReps || (ex.repMin+"–"+ex.repMax)}"></label>
+       <label class="field"><span class="label">RIR</span><input type="text" data-num inputmode="numeric" min="0" max="10" data-sf="rir" value="${s.rir??""}" placeholder="0–5"></label>`;
   return `<div class="set ${t} ${done?"done":""}" data-set="${i}.${j}">
     <div class="no num">${j+1}</div>
     ${main}
@@ -939,7 +939,7 @@ function setExtras(ex, s, i, j){
 }
 /* ---------- compact list view: one line per set, steppers, one-tap ✓ ---------- */
 function stepper(i, j, f, val, mode, ph){
-  return `<div class="stp"><button type="button" class="stp-b" data-step="${i}.${j}.${f}.-1" aria-label="Mniej">−</button><input type="number" inputmode="${mode}" step="any" data-sf="${f}" value="${val??""}" placeholder="${esc(ph??"")}"><button type="button" class="stp-b" data-step="${i}.${j}.${f}.1" aria-label="Więcej">+</button></div>`;
+  return `<div class="stp"><button type="button" class="stp-b" data-step="${i}.${j}.${f}.-1" aria-label="Mniej">−</button><input type="text" data-num inputmode="${mode}" step="any" data-sf="${f}" value="${val??""}" placeholder="${esc(ph??"")}"><button type="button" class="stp-b" data-step="${i}.${j}.${f}.1" aria-label="Więcej">+</button></div>`;
 }
 function listHead(ex){
   const t = typeOf(ex);
@@ -958,7 +958,7 @@ function listRow(ex, s, i, j){
   else {
     const a = t==="time" ? `<div class="lspan">${stepper(i,j,"sec",s.sec,"numeric",`${ex.secGoal||""} s`)}</div>`
       : (t==="band" ? bandSelect('data-sf="b"', s.b) : stepper(i,j,"w",s.w,"decimal","kg")) + stepper(i,j,"r",s.r,"numeric", s.goal!=null ? s.goal+(s.plus?"+":"") : ex.goalReps || (ex.repMin+"–"+ex.repMax));
-    const rir = t==="time" ? "<span></span>" : `<input class="lrir" type="number" inputmode="numeric" data-sf="rir" value="${s.rir??""}" placeholder="RIR" aria-label="RIR">`;
+    const rir = t==="time" ? "<span></span>" : `<input class="lrir" type="text" data-num inputmode="numeric" data-sf="rir" value="${s.rir??""}" placeholder="RIR" aria-label="RIR">`;
     cells = a + rir + `<button type="button" class="chk ${done?"on":""}" data-check="${id}" aria-pressed="${done}" aria-label="${done?"Cofnij serię":"Seria zrobiona"}">✓</button>`;
   }
   return `<div class="lrow ${t} ${done?"done":""}" data-set="${id}">${no}${cells}${open ? `<div class="ldet">${setExtras(ex, s, i, j)}</div>` : ""}</div>`;
@@ -1003,7 +1003,7 @@ function exSummary(w, ex){
 /* ---------- view: plan ---------- */
 function planExRow(e, di, ei){
   const t = typeOf(e);
-  const f = (k, label, v, mode="numeric") => `<label class="field"><span class="label">${label}</span><input type="number" inputmode="${mode}" data-pe="${k}" value="${v??""}"></label>`;
+  const f = (k, label, v, mode="numeric") => `<label class="field"><span class="label">${label}</span><input type="text" data-num inputmode="${mode}" data-pe="${k}" value="${v??""}"></label>`;
   let fields;
   if(t==="hs") fields = f("sets","Serie",e.sets);
   else if(t==="time") fields = f("sets","Serie",e.sets) + f("secGoal","Cel (s)",e.secGoal) + f("secInc","Krok (s)",e.secInc);
@@ -1012,6 +1012,7 @@ function planExRow(e, di, ei){
     + (t==="band" ? `<label class="field wide"><span class="label">Guma na start</span>${bandSelect('data-pe="band"', e.band??0)}</label>`
                   : f("weight","Start kg",e.weight,"decimal") + ((e.incUnit||S.settings.incUnit)==="%" ? f("incPct","Krok %",e.incPct ?? S.settings.incPct,"decimal") : f("inc","Krok kg",e.inc,"decimal")));
   const m = progOfEx(e);
+  if(t==="hs") fields += `<span class="small muted" style="grid-column:1/-1">Tu liczą się tylko serie. Pozostałe ustawienia są zapamiętane i wrócą po zmianie rodzaju. Żeby mierzyć czas, wybierz „Sekundy”.</span>`;
   if(t!=="time" && t!=="hs" && m==="sets") fields += f("maxSets","Max serii",e.maxSets ?? (e.sets + (S.settings.maxSetsAdd ?? 2)));
   if(t!=="time" && t!=="hs" && m==="rir") fields += f("rirTarget","RIR cel",e.rirTarget ?? S.settings.rirTarget);
   const progSel = t==="time"||t==="hs" ? "" : `<label class="field prog"><span class="label">Progresja</span><select data-pe="prog">
@@ -1053,8 +1054,8 @@ function periodSection(st){
     <div class="weeks">${p.weeks.map((w,k)=>`<div class="week ${w.deload?"deload":""} ${wk && wk.idx===k?"now":""}" data-week="${k}">
       <span class="no num">${k+1}</span>
       <label class="field nm"><span class="label">Nazwa</span><input type="text" data-pw="name" value="${esc(w.name)}"></label>
-      <label class="field"><span class="label">Ciężar %</span><input type="number" inputmode="decimal" data-pw="pct" value="${w.pct}"></label>
-      <label class="field"><span class="label">Serie ±</span><input type="number" inputmode="numeric" data-pw="sets" value="${w.sets||0}"></label>
+      <label class="field"><span class="label">Ciężar %</span><input type="text" data-num inputmode="decimal" data-pw="pct" value="${w.pct}"></label>
+      <label class="field"><span class="label">Serie ±</span><input type="text" data-num inputmode="numeric" data-pw="sets" value="${w.sets||0}"></label>
       <label class="row dl"><input type="checkbox" data-pw="deload" ${w.deload?"checked":""}><span class="small">Deload</span></label>
       <button class="btn sm ghost" data-rmweek="${k}" aria-label="Usuń tydzień">✕</button>
     </div>`).join("")}</div>
@@ -1077,13 +1078,13 @@ function openCycle(di, ei){ CYC = { di, ei }; const pe = cycEx(); if(!pe.cycle){
 function drawCycle(){
   const pe = cycEx(); if(!pe) return;
   const cy = pe.cycle, now = cycleAt(pe, today()), old = $("#modal-root .sheet"), top = old ? old.scrollTop : 0, pct = cy.unit!=="kg";
-  const inp = (k, label, v, mode="decimal", extra="") => `<label class="field"><span class="label">${label}</span><input type="number" step="any" inputmode="${mode}" data-cg="${k}" value="${v??""}" ${extra}></label>`;
+  const inp = (k, label, v, mode="decimal", extra="") => `<label class="field"><span class="label">${label}</span><input type="text" data-num step="any" inputmode="${mode}" data-cg="${k}" value="${v??""}" ${extra}></label>`;
   $("#modal-root").innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Cykl"><div class="sheet te">
     <div class="row between"><h2>${esc(pe.name||"Cykl")}</h2><button class="btn sm primary" data-cycclose>Gotowe</button></div>
     <div class="field"><span class="label">Szablon (zastępuje tygodnie)</span><div class="row">${Object.entries(CYCLES).map(([k,v])=>`<button class="btn sm" data-cyctpl="${k}">${esc(v.name)}</button>`).join("")}</div></div>
     <div class="set-grid">
-      ${pct ? `<label class="field"><span class="label">Maks do wyliczeń (kg)</span><input type="number" step="any" inputmode="decimal" data-cy="max" value="${now.max}"></label>` : ""}
-      <label class="field"><span class="label">Po udanym cyklu + kg</span><input type="number" step="any" inputmode="decimal" data-cy="inc" value="${cy.inc??0}"></label>
+      ${pct ? `<label class="field"><span class="label">Maks do wyliczeń (kg)</span><input type="text" data-num step="any" inputmode="decimal" data-cy="max" value="${now.max}"></label>` : ""}
+      <label class="field"><span class="label">Po udanym cyklu + kg</span><input type="text" data-num step="any" inputmode="decimal" data-cy="inc" value="${cy.inc??0}"></label>
       <label class="field"><span class="label">Początek cyklu</span><input type="date" data-cy="start" value="${esc(cy.start)}"></label>
       <label class="field"><span class="label">Ciężar w</span><select data-cy="unit"><option value="%" ${pct?"selected":""}>% maksa</option><option value="kg" ${pct?"":"selected"}>kg</option></select></label>
     </div>
@@ -1171,13 +1172,13 @@ function viewSettings(){
     <p class="small muted" style="margin:0">${esc(PROG_HELP[st.prog]||"")} Każde ćwiczenie może mieć własny system w polu „Progresja”.</p>
     <div class="set-grid">
       <label class="field"><span class="label">Krok ciężaru w</span><select data-st="incUnit"><option value="kg" ${st.incUnit==="kg"?"selected":""}>kg (z planu)</option><option value="%" ${st.incUnit==="%"?"selected":""}>% ciężaru</option></select></label>
-      ${st.incUnit==="%" ? `<label class="field"><span class="label">Krok %</span><input type="number" inputmode="decimal" data-st="incPct" value="${st.incPct}"></label>` : ""}
-      <label class="field"><span class="label">Zaokrąglaj do kg</span><input type="number" inputmode="decimal" data-st="round" value="${st.round}"></label>
+      ${st.incUnit==="%" ? `<label class="field"><span class="label">Krok %</span><input type="text" data-num inputmode="decimal" data-st="incPct" value="${st.incPct}"></label>` : ""}
+      <label class="field"><span class="label">Zaokrąglaj do kg</span><input type="text" data-num inputmode="decimal" data-st="round" value="${st.round}"></label>
       <label class="field"><span class="label">Udane treningi przed +kg</span><select data-st="needOk">${[1,2,3].map(n=>`<option value="${n}" ${st.needOk===n?"selected":""}>${n}</option>`).join("")}</select></label>
       <label class="field"><span class="label">Deload po zastoju</span><select data-st="deloadAfter">${[[0,"Wyłączony"],[2,"Po 2 treningach"],[3,"Po 3 treningach"],[4,"Po 4 treningach"]].map(([n,l])=>`<option value="${n}" ${st.deloadAfter===n?"selected":""}>${l}</option>`).join("")}</select></label>
-      ${st.deloadAfter ? `<label class="field"><span class="label">Zjazd o %</span><input type="number" inputmode="decimal" data-st="deloadPct" value="${st.deloadPct}"></label>` : ""}
-      <label class="field"><span class="label">Docelowy RIR</span><input type="number" inputmode="numeric" data-st="rirTarget" value="${st.rirTarget}"></label>
-      <label class="field"><span class="label">Serii ponad plan (objętość)</span><input type="number" inputmode="numeric" data-st="maxSetsAdd" value="${st.maxSetsAdd}"></label>
+      ${st.deloadAfter ? `<label class="field"><span class="label">Zjazd o %</span><input type="text" data-num inputmode="decimal" data-st="deloadPct" value="${st.deloadPct}"></label>` : ""}
+      <label class="field"><span class="label">Docelowy RIR</span><input type="text" data-num inputmode="numeric" data-st="rirTarget" value="${st.rirTarget}"></label>
+      <label class="field"><span class="label">Serii ponad plan (objętość)</span><input type="text" data-num inputmode="numeric" data-st="maxSetsAdd" value="${st.maxSetsAdd}"></label>
     </div>
     <p class="small muted" style="margin:0">„Udane treningi przed +kg”: ile razy z rzędu musisz zrobić cel, zanim aplikacja doda ciężar. „Deload po zastoju”: gdy tyle treningów z rzędu nie przynosi postępu, ciężar spada o podany procent i budujesz od nowa.</p>
     ${periodSection(st)}
@@ -1573,9 +1574,17 @@ document.addEventListener("input", e => {
   }
   if(d.wf){ const w = S.workouts[UI.activeId]; w[d.wf] = t.value; touchWorkout(w); if(d.wf==="date"){ w.exercises.forEach((_,i)=>refreshEx(i)); } return; }
   if(d.pd){ const di = +t.closest("[data-day]").dataset.day; S.plan.days[di].name = t.value; touchPlan(); return; }
-  if(d.pe){ const [di,ei] = t.closest("[data-pex]").dataset.pex.split(".").map(Number); const ex = S.plan.days[di].exercises[ei]; ex[d.pe] = (d.pe==="name"||d.pe==="prog"||d.pe==="type"||d.pe==="slot"||d.pe==="tempo"||d.pe==="incUnit") ? t.value : (num(t.value) ?? 0);
+  if(d.pe){ const [di,ei] = t.closest("[data-pex]").dataset.pex.split(".").map(Number); const ex = S.plan.days[di].exercises[ei];
+    const refocus = k => focusEnd(`[data-pex="${di}.${ei}"] [data-pe="${k}"]`);
+    if("num" in d){
+      // "30s" typed as the reps goal means the exercise is held for time
+      const m = (d.pe==="repMin"||d.pe==="repMax") && /^\s*(\d+)\s*s$/i.exec(t.value);
+      if(m){ ex.type = "time"; ex.secGoal = +m[1]; ex.secInc = ex.secInc||5; ex.startAt = Date.now(); touchPlan(); planToWorkout(ex); render(); refocus("secGoal"); toast("Zmieniłem rodzaj na sekundy"); return; }
+      const v = num(t.value); if(v==null) return; // empty or not a number: keep the last value
+      ex[d.pe] = v;
+    } else ex[d.pe] = t.value;
     if(d.pe==="prog"||d.pe==="incUnit"){ const fresh = t.value==="cycle" && !ex.cycle; if(fresh) ex.cycle = newCycle(ex); touchPlan(); render(); if(fresh) openCycle(di, ei); return; }
-    if(d.pe==="type"){ if(t.value==="time"){ ex.secGoal = ex.secGoal || (ex.repMax && ex.repMax!==12 ? ex.repMax : 20); ex.secInc = ex.secInc||5; } if(t.value==="band" && ex.band==null) ex.band = 0; touchPlan(); planToWorkout(ex); render(); return; }
+    if(d.pe==="type"){ if(t.value==="time"){ ex.secGoal = ex.secGoal || (ex.repMax && ex.repMax!==12 ? ex.repMax : 20); ex.secInc = ex.secInc||5; } if(t.value==="band" && ex.band==null) ex.band = 0; touchPlan(); planToWorkout(ex); render(); refocus("type"); return; }
     if(d.pe==="weight"||d.pe==="band"||d.pe==="secGoal") ex.startAt = Date.now();
     touchPlan(); if(d.pe!=="name" && d.pe!=="slot") planToWorkout(ex); return; }
   if(d.bf){ const k = +t.closest("[data-band]").dataset.band; S.settings.bands[k][d.bf] = t.value; S.settings.updatedAt = Date.now(); saveLocal(); queueAthlete(); return; }
@@ -1593,6 +1602,11 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("change", async e => {
   const t = e.target;
+  if("num" in t.dataset){ // show what was actually saved
+    const px = t.dataset.pe && t.closest("[data-pex]");
+    if(px){ const [di,ei] = px.dataset.pex.split(".").map(Number), v = S.plan.days[di].exercises[ei][t.dataset.pe]; if(v!=null) t.value = v; }
+    else { const v = num(t.value); t.value = v==null ? "" : v; }
+  }
   if(t.id==="stat-ex"){ UI.statEx = t.value; render(); return; }
   if(t.id==="stat-day"){ UI.statDay = t.value; render(); return; }
   if(t.dataset.video){
