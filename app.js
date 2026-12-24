@@ -127,6 +127,12 @@ function suggestion(ex){
     return { kind:"hold", text: goal ? `Zostań przy celu ${ex.targetSets} × ${goal} s, aż zrobisz wszystkie serie.` : "" };
   }
   const method = progOfEx(ex);
+  if(ex.cyc && method==="cycle"){
+    const pe = findPlanEx(ex.exId), nx = pe && ex.cyc.date && cycleAt(pe, addDays(ex.cyc.date, 7));
+    const next = nx ? ` Kolejny tydzień (${nx.wk.name}): ${cycleText(nx)}.` : "";
+    if(ex.deload) return { kind:"hold", text:`Deload: lżejszy tydzień na odpoczynek.${next}` };
+    return cycleGoalsMet(ex) ? { kind:"hold", text:`Plan na ten tydzień zrobiony.${next}` } : { kind:"hold-low", text:`Nie wszystko z planu się udało, więc maks po tym cyklu nie wzrośnie.${next}` };
+  }
   const allTop = first.every(s => (s.r||0) >= ex.repMax);
   const allMin = first.every(s => (s.r||0) >= ex.repMin);
   const anyLow = !allMin;
@@ -174,14 +180,52 @@ const PERIOD_TEMPLATES = {
   dl6:{ name:"Deload co 6. tydzień", weeks:[...Array.from({length:5},(_,k)=>({name:`Tydzień ${k+1}`,pct:100,sets:0})),{name:"Deload",pct:60,sets:-1,deload:true}] }
 };
 const mondayOf = iso => { const d = new Date(iso+"T12:00:00"); d.setDate(d.getDate() - ((d.getDay()+6)%7)); return d.toISOString().slice(0,10); };
+const weeksBetween = (a, b) => Math.round((new Date(mondayOf(b)+"T12:00:00") - new Date(mondayOf(a)+"T12:00:00")) / (7*864e5));
 function periodWeek(date){
   const p = S.settings.period;
   if(!p || !p.on || !p.weeks || !p.weeks.length || !p.start) return null;
-  const n = p.weeks.length, k = Math.floor((new Date(mondayOf(date)+"T12:00:00") - new Date(mondayOf(p.start)+"T12:00:00")) / (7*864e5));
+  const n = p.weeks.length, k = weeksBetween(p.start, date);
   const idx = ((k % n) + n) % n;
   return Object.assign({ idx, n }, p.weeks[idx]);
 }
 const weekLabel = wk => `${esc(wk.name)} · tydz. ${wk.idx+1}/${wk.n}${wk.pct!==100?` · ${fmtKg(wk.pct)}%`:""}${wk.sets?` · ${wk.sets>0?"+":""}${wk.sets} ${plural(Math.abs(wk.sets),"seria","serie","serii")}`:""}`;
+/* ---------- pro periodization: a week-by-week prescription per exercise ----------
+   pe.cycle = { unit:"%"|"kg", max, inc, start, weeks:[{ name, deload, g:[{ s:sets, r:reps, v:% of max or kg, rir, plus }] }] }
+   Weeks follow the calendar from `start` and repeat. Every finished cycle whose planned reps were all done adds `inc` to the max. */
+const grp = (s, r, v, rir, plus) => ({ s, r, v, rir:rir??null, plus:!!plus });
+const CYCLES = {
+  str:{ name:"Siła, 4 tyg.", weeks:[["Tydzień 1",[4,6,72.5,3]],["Tydzień 2",[4,5,77.5,2]],["Tydzień 3",[5,3,85,1]],["Deload",[2,5,60,4]]] },
+  hyp:{ name:"Masa, 5 tyg.", weeks:[["Tydzień 1",[3,10,62.5,3]],["Tydzień 2",[4,10,65,2]],["Tydzień 3",[4,9,67.5,2]],["Tydzień 4",[5,8,70,1]],["Deload",[2,10,50,5]]] },
+  block:{ name:"Bloki: masa, siła, szczyt, 9 tyg.", weeks:[["Masa 1",[4,8,67.5,3]],["Masa 2",[4,8,70,2]],["Masa 3",[5,7,72.5,2]],["Siła 1",[4,5,77.5,2]],["Siła 2",[5,4,82.5,2]],["Siła 3",[5,3,85,1]],["Szczyt 1",[4,2,90,1]],["Szczyt 2",[3,1,95,1]],["Deload",[2,5,60,4]]] },
+  wave:{ name:"Falowa, 3 tyg.", weeks:[["Lekki",[3,8,67.5,3]],["Średni",[4,5,77.5,2]],["Ciężki",[5,3,85,1]]] },
+  w531:{ name:"5/3/1, 4 tyg.", tm:.9, weeks:[["5+",[1,5,65],[1,5,75],[1,5,85,null,1]],["3+",[1,3,70],[1,3,80],[1,3,90,null,1]],["5/3/1+",[1,5,75],[1,3,85],[1,1,95,null,1]],["Deload",[1,5,40],[1,5,50],[1,5,60]]] }
+};
+const cycleWeeks = k => CYCLES[k].weeks.map(([name, ...g]) => ({ name, deload:name==="Deload", g:g.map(x=>grp(...x)) }));
+const addDays = (iso, n) => { const d = new Date(iso+"T12:00:00"); d.setDate(d.getDate()+n); return d.toISOString().slice(0,10); };
+/* Best estimated one-rep max of the last 90 days, or worked out from the planned weight when there is no history. */
+function guessMax(pe){
+  const since = addDays(today(), -90), k = keyOf(pe); let m = 0;
+  for(const w of liveWorkouts()) if(w.date>=since) for(const e of w.exercises) if(keyOf(e)===k && typeOf(e)==="weight") m = Math.max(m, exStats(e).best);
+  return roundLoad(m || e1rm(pe.weight||0, pe.repMax||1) || 0);
+}
+const newCycle = pe => ({ unit:"%", max:guessMax(pe), inc:pe.inc||2.5, start:mondayOf(today()), weeks:cycleWeeks("str") });
+function cycleGoalsMet(ex){ const g = ex.sets.filter(s=>s.goal!=null); return g.length>0 && g.length >= (ex.targetSets||0) && g.every(s=>(s.r||0) >= s.goal && (s.w||0) >= (s.pw||0)); }
+/* How many earlier cycles were done as planned; deload weeks don't count either way. */
+function cyclesPassed(pe, before){
+  const cy = pe.cycle, k = keyOf(pe), seen = {};
+  for(const w of liveWorkouts()) for(const e of w.exercises) if(e.cyc && !e.deload && keyOf(e)===k && e.cyc.start===cy.start && e.cyc.no<before && exStats(e).sets) seen[e.cyc.no] = seen[e.cyc.no]!==false && cycleGoalsMet(e);
+  return Object.values(seen).filter(Boolean).length;
+}
+function cycleAt(pe, date){
+  const cy = pe && pe.cycle;
+  if(!cy || !cy.weeks || !cy.weeks.length || typeOf(pe)!=="weight" || progOfEx(pe)!=="cycle") return null;
+  const n = cy.weeks.length, k = Math.max(0, weeksBetween(cy.start, date)), idx = k % n, no = Math.floor(k/n), wk = cy.weeks[idx];
+  const max = (cy.max||0) + (cy.unit==="kg" ? 0 : (cy.inc||0)*cyclesPassed(pe, no)), add = cy.unit==="kg" ? (cy.inc||0)*cyclesPassed(pe, no) : 0;
+  const g = wk.g.map(x => Object.assign({}, x, { w: cy.unit==="kg" ? (x.v||0) + add : roundLoad(max*(x.v||0)/100) }));
+  return { idx, no, n, wk, max, g, start:cy.start, before: weeksBetween(cy.start, date) < 0 };
+}
+const groupText = x => `${x.s} × ${x.r}${x.plus?"+":""} przy ${fmtKg(x.w)} kg${x.rir!=null?` (RIR ${x.rir})`:""}`;
+const cycleText = c => c.g.map(groupText).join(", ");
 function compare(ex, workout){
   const prev = previousEx(keyOf(ex), workout.date, workout.id);
   if(!prev) return null;
@@ -548,6 +592,14 @@ function pickVariant(group){ return group.reduce((best, pe) => lastDone(pe) < la
    `base` is the load before the week's % so cycles don't compound into the progression. */
 function buildEx(pe, date, alts){
   const t = typeOf(pe), method = progOfEx(pe), st = S.settings, wk = periodWeek(date), key = keyOf(pe);
+  const cyc = cycleAt(pe, date);
+  if(cyc){
+    const sets = cyc.g.flatMap(x => Array.from({ length:Math.max(1, x.s||1) }, () => ({ w:x.w, pw:x.w, goal:x.r, plus:x.plus||undefined, r:null, rir:null, rate:null, fat:null, note:"", video:null })));
+    const reps = cyc.g.map(x=>x.r||1);
+    return { exId:pe.id, name:pe.name, type:t, slot:(pe.slot||"").trim().toUpperCase(), alts: alts && alts.length>1 ? alts : undefined, targetSets:sets.length,
+      repMin:Math.min(...reps), repMax:Math.max(...reps), inc:pe.inc, prog:"cycle", tempo:pe.tempo ?? st.tempo, goalReps:null, hint:null, deload:cyc.wk.deload||undefined,
+      cyc:{ start:cyc.start, no:cyc.no, idx:cyc.idx, n:cyc.n, name:cyc.wk.name, text:cycleText(cyc), date }, sets };
+  }
   const plan = { type:t, prog:pe.prog||"", repMin:pe.repMin, repMax:pe.repMax, inc:pe.inc, incUnit:pe.incUnit||"", incPct:pe.incPct, secInc:pe.secInc, rirTarget:pe.rirTarget, baseSets:pe.sets, maxSets:pe.maxSets };
   const baseOf = x => x.base!=null && x.pct && x.pct!==100 ? x.base : exStats(x).top;
   const judge = x => x.deload ? null : suggestion(Object.assign({}, x, plan, { targetSets:x.targetSets||pe.sets, progSets:x.progSets ?? x.targetSets }));
@@ -682,7 +734,13 @@ function itemToEx(it, date){
     repMin: reps.length ? Math.min(...reps) : (prev ? prev.ex.repMin : 8), repMax: reps.length ? Math.max(...reps) : (prev ? prev.ex.repMax : 12),
     inc: prev ? prev.ex.inc : 2.5, prog:"", tempo: ty==="weight"||ty==="band" ? S.settings.tempo : undefined,
     secGoal: ty==="time" ? Math.max(...p.sets.map(st=>st.sec||0), prev ? prev.ex.secGoal||0 : 0, 0) || 20 : undefined, goalReps:null, hint:null };
-  base.name = it.name; base.sets = sets; if(pe && p.sets.length) base.hint = null;
+  base.name = it.name;
+  if(base.cyc){
+    // keep the cycle's goals, so a workout typed as a list still counts towards finishing the cycle
+    const typed = p.sets.length || p.count ? sets : base.sets;
+    typed.forEach((x, i) => { const pl = base.sets[i]; if(!pl || typed===base.sets) return; x.goal = pl.goal; x.pw = pl.pw; x.plus = pl.plus; if(p.sets[i] ? p.sets[i].w==null : p.w==null) x.w = pl.w; });
+    base.sets = typed;
+  } else base.sets = sets; if(pe && p.sets.length) base.hint = null;
   return base;
 }
 function teDraftPreview(){
@@ -782,6 +840,7 @@ function goalText(ex){
   const t = typeOf(ex);
   if(t==="hs") return `Cel: ${ex.targetSets} ${plural(ex.targetSets,"seria","serie","serii")}`;
   if(t==="time") return `Cel: ${ex.targetSets} × ${ex.secGoal||"?"} s`;
+  if(ex.cyc) return `${esc(ex.cyc.name)} · tydz. ${ex.cyc.idx+1}/${ex.cyc.n} · ${esc(ex.cyc.text)}${ex.tempo ? ` · tempo ${esc(ex.tempo)}` : ""}`;
   const g = ex.goalReps ? ` · dziś celuj w ${ex.goalReps}` : "";
   return `Cel: ${ex.targetSets} × ${ex.repMin}–${ex.repMax} powt.${g}${ex.tempo ? ` · tempo ${esc(ex.tempo)}` : ""}`;
 }
@@ -839,7 +898,7 @@ function setRow(ex, s, i, j){
     ? `<label class="field" style="grid-column:span 3"><span class="label">Sekundy</span><input type="number" inputmode="numeric" data-sf="sec" value="${s.sec??""}" placeholder="cel ${ex.secGoal||""} s"></label>`
     : `${t==="band" ? `<label class="field"><span class="label">Guma</span>${bandSelect('data-sf="b"', s.b)}</label>`
                     : `<label class="field"><span class="label">kg</span><input type="number" inputmode="decimal" step="0.25" data-sf="w" value="${s.w??""}"></label>`}
-       <label class="field"><span class="label">Powt.</span><input type="number" inputmode="numeric" data-sf="r" value="${s.r??""}" placeholder="${ex.goalReps || (ex.repMin+"–"+ex.repMax)}"></label>
+       <label class="field"><span class="label">Powt.</span><input type="number" inputmode="numeric" data-sf="r" value="${s.r??""}" placeholder="${s.goal!=null ? s.goal+(s.plus?"+":"") : ex.goalReps || (ex.repMin+"–"+ex.repMax)}"></label>
        <label class="field"><span class="label">RIR</span><input type="number" inputmode="numeric" min="0" max="10" data-sf="rir" value="${s.rir??""}" placeholder="0–5"></label>`;
   return `<div class="set ${t} ${done?"done":""}" data-set="${i}.${j}">
     <div class="no num">${j+1}</div>
@@ -884,7 +943,7 @@ function listRow(ex, s, i, j){
   if(t==="hs") cells = `<button class="btn hs-done ${done?"on":""} lwide" data-hsdone="${id}" aria-pressed="${done}">${done?"✓ Seria zrobiona":"Zaznacz serię"}</button>`;
   else {
     const a = t==="time" ? `<div class="lspan">${stepper(i,j,"sec",s.sec,"numeric",`${ex.secGoal||""} s`)}</div>`
-      : (t==="band" ? bandSelect('data-sf="b"', s.b) : stepper(i,j,"w",s.w,"decimal","kg")) + stepper(i,j,"r",s.r,"numeric", ex.goalReps || (ex.repMin+"–"+ex.repMax));
+      : (t==="band" ? bandSelect('data-sf="b"', s.b) : stepper(i,j,"w",s.w,"decimal","kg")) + stepper(i,j,"r",s.r,"numeric", s.goal!=null ? s.goal+(s.plus?"+":"") : ex.goalReps || (ex.repMin+"–"+ex.repMax));
     const rir = t==="time" ? "<span></span>" : `<input class="lrir" type="number" inputmode="numeric" data-sf="rir" value="${s.rir??""}" placeholder="RIR" aria-label="RIR">`;
     cells = a + rir + `<button type="button" class="chk ${done?"on":""}" data-check="${id}" aria-pressed="${done}" aria-label="${done?"Cofnij serię":"Seria zrobiona"}">✓</button>`;
   }
@@ -904,7 +963,7 @@ function updateProgress(){
 /* A new weight or band on one set carries to the later sets that are not done yet. */
 function carryForward(i, j, f){
   const { ex, s } = setAt(`${i}.${j}`);
-  for(let k=j+1;k<ex.sets.length;k++){ const o = ex.sets[k]; if(setDone(ex,o)) continue; o[f] = s[f];
+  for(let k=j+1;k<ex.sets.length;k++){ const o = ex.sets[k]; if(setDone(ex,o) || (f==="w" && o.pw !== s.pw)) continue; o[f] = s[f];
     const inp = document.querySelector(`[data-set="${i}.${k}"] [data-sf="${f}"]`); if(inp) inp.value = s[f] ?? ""; }
 }
 function exSummary(w, ex){
@@ -943,8 +1002,11 @@ function planExRow(e, di, ei){
   if(t!=="time" && t!=="hs" && m==="rir") fields += f("rirTarget","RIR cel",e.rirTarget ?? S.settings.rirTarget);
   const progSel = t==="time"||t==="hs" ? "" : `<label class="field prog"><span class="label">Progresja</span><select data-pe="prog">
       <option value="" ${!e.prog?"selected":""}>Jak w ustawieniach (${esc(PROG[S.settings.prog]||"")})</option>
-      ${Object.entries(PROG).map(([k,v])=>`<option value="${k}" ${e.prog===k?"selected":""}>${v}</option>`).join("")}</select></label>`
+      ${Object.entries(PROG).map(([k,v])=>`<option value="${k}" ${e.prog===k?"selected":""}>${v}</option>`).join("")}${t==="weight" ? `<option value="cycle" ${e.prog==="cycle"?"selected":""}>Cykl pro (tydzień po tygodniu)</option>` : ""}</select></label>`
     + (t==="weight" ? `<label class="field"><span class="label">Krok w</span><select data-pe="incUnit"><option value="" ${!e.incUnit?"selected":""}>Auto</option><option value="kg" ${e.incUnit==="kg"?"selected":""}>kg</option><option value="%" ${e.incUnit==="%"?"selected":""}>%</option></select></label>` : "");
+  const cyc = cycleAt(e, today());
+  if(cyc) fields = `<label class="field"><span class="label">Tempo</span><input type="text" inputmode="numeric" maxlength="7" data-pe="tempo" value="${esc(e.tempo ?? S.settings.tempo)}"></label>`;
+  const cycBox = cyc ? `<div class="cyc-box"><div><strong>${cyc.before ? `Start ${fmtDate(cyc.start)}` : `${esc(cyc.wk.name)} · tydz. ${cyc.idx+1}/${cyc.n}`}</strong><div class="small muted num">${esc(cycleText(cyc))}</div></div><button class="btn sm" data-cyc="${di}.${ei}">Edytuj cykl</button></div>` : "";
   const slot = (e.slot||"").trim().toUpperCase();
   const mates = slot ? S.plan.days[di].exercises.filter(o => o!==e && (o.slot||"").trim().toUpperCase()===slot) : [];
   return `<div class="plan-ex ${mates.length?"variant":""}" data-pex="${di}.${ei}">
@@ -954,7 +1016,7 @@ function planExRow(e, di, ei){
       <label class="field tp"><span class="label">Rodzaj</span><select data-pe="type">${Object.entries(TYPES).map(([k,v])=>`<option value="${k}" ${t===k?"selected":""}>${v}</option>`).join("")}</select></label>
       <button class="btn sm ghost" data-rmex="${di}.${ei}" aria-label="Usuń ćwiczenie">✕</button>
     </div>
-    <div class="plan-fields">${fields}${progSel}</div>
+    <div class="plan-fields">${fields}${cyc ? progSel.replace(/<label class="field"><span class="label">Krok w[\s\S]*$/, "") : progSel}</div>${cycBox}
     <div class="row between">
       <span class="small muted">${mates.length ? `🔁 Wymienne z: ${esc(mates.map(m=>m.name||"(bez nazwy)").join(", "))}. Co trening na zmianę.` : ""}</span>
       <button class="btn sm" data-addvar="${di}.${ei}">+ Wariant wymienny</button>
@@ -984,6 +1046,83 @@ function periodSection(st){
     </div>`).join("")}</div>
     <div class="row"><button class="btn sm" data-addweek>+ Tydzień</button><button class="btn sm ghost" data-pnow>Zacznij cykl od tego tygodnia</button></div>` : ""}`;
 }
+/* The coming weeks of every exercise on a cycle, day by day. */
+function cycleSchedule(){
+  const days = S.plan.days.map(d => ({ name:d.name, ex:d.exercises.filter(e=>cycleAt(e, today())) })).filter(d=>d.ex.length);
+  if(!days.length) return `<section class="card"><h2>Periodyzacja pro</h2><p class="small muted" style="margin:0">Rozpisz ćwiczenie tydzień po tygodniu: serie, powtórzenia, % maksa i RIR. W polu „Progresja” przy ćwiczeniu wybierz „Cykl pro”. Aplikacja wyliczy kilogramy na każdy trening.</p></section>`;
+  const n = Math.min(12, Math.max(4, ...days.flatMap(d=>d.ex.map(e=>e.cycle.weeks.length)))), mon = mondayOf(today()), cols = Array.from({ length:n }, (_,k)=>addDays(mon, k*7));
+  return `<section class="card"><h2>Rozpiska cyklu</h2><p class="small muted" style="margin:0">Najbliższe tygodnie. Kolejny cykl liczy się tak, jakby bieżący się udał, jeśli dotąd robisz plan.</p>
+    ${days.map(d=>`<h3>${esc(d.name)}</h3><div class="tbl-wrap"><table class="cyc-tbl"><thead><tr><th>Ćwiczenie</th>${cols.map((c,k)=>`<th>${k?`od ${fmtDate(c)}`:"Ten tydzień"}</th>`).join("")}</tr></thead><tbody>
+      ${d.ex.map(e=>`<tr><th>${esc(e.name||"(bez nazwy)")}</th>${cols.map(c=>{ const x = cycleAt(e, addDays(c, 6)); return x.before ? "<td>–</td>" : `<td class="${x.wk.deload?"dl":""}"><span class="small muted">${esc(x.wk.name)}</span>${x.g.map(q=>`<div class="num"><strong>${q.s}×${q.r}${q.plus?"+":""}</strong> ${fmtKg(q.w)} kg</div>`).join("")}</td>`; }).join("")}</tr>`).join("")}
+    </tbody></table></div>`).join("")}</section>`;
+}
+/* ---------- cycle editor ---------- */
+let CYC = null;
+const cycEx = () => CYC && S.plan.days[CYC.di] && S.plan.days[CYC.di].exercises[CYC.ei];
+function openCycle(di, ei){ CYC = { di, ei }; const pe = cycEx(); if(!pe.cycle){ pe.cycle = newCycle(pe); touchPlan(); } drawCycle(); }
+function drawCycle(){
+  const pe = cycEx(); if(!pe) return;
+  const cy = pe.cycle, now = cycleAt(pe, today()), old = $("#modal-root .sheet"), top = old ? old.scrollTop : 0, pct = cy.unit!=="kg";
+  const inp = (k, label, v, mode="decimal", extra="") => `<label class="field"><span class="label">${label}</span><input type="number" step="any" inputmode="${mode}" data-cg="${k}" value="${v??""}" ${extra}></label>`;
+  $("#modal-root").innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Cykl"><div class="sheet te">
+    <div class="row between"><h2>${esc(pe.name||"Cykl")}</h2><button class="btn sm primary" data-cycclose>Gotowe</button></div>
+    <div class="field"><span class="label">Szablon (zastępuje tygodnie)</span><div class="row">${Object.entries(CYCLES).map(([k,v])=>`<button class="btn sm" data-cyctpl="${k}">${esc(v.name)}</button>`).join("")}</div></div>
+    <div class="set-grid">
+      ${pct ? `<label class="field"><span class="label">Maks do wyliczeń (kg)</span><input type="number" step="any" inputmode="decimal" data-cy="max" value="${now.max}"></label>` : ""}
+      <label class="field"><span class="label">Po udanym cyklu + kg</span><input type="number" step="any" inputmode="decimal" data-cy="inc" value="${cy.inc??0}"></label>
+      <label class="field"><span class="label">Początek cyklu</span><input type="date" data-cy="start" value="${esc(cy.start)}"></label>
+      <label class="field"><span class="label">Ciężar w</span><select data-cy="unit"><option value="%" ${pct?"selected":""}>% maksa</option><option value="kg" ${pct?"":"selected"}>kg</option></select></label>
+    </div>
+    <div class="row">${pct ? `<button class="btn sm" data-cycmax>Weź maks z treningów (${fmtKg(guessMax(pe))} kg)</button>` : ""}<button class="btn sm" data-cycnow>Zacznij od tego tygodnia</button></div>
+    <p class="small muted" style="margin:0">Maks to szacowany ciężar na 1 powtórzenie. Rośnie po każdym cyklu, w którym zrobisz wszystkie zaplanowane powtórzenia. „+” przy powtórzeniach oznacza „ile dasz radę”.</p>
+    <div class="weeks">${cy.weeks.map((w,k)=>`<div class="cweek ${w.deload?"deload":""} ${!now.before && now.idx===k?"now":""}" data-cw="${k}">
+      <div class="row between"><input type="text" data-cwn value="${esc(w.name)}" aria-label="Nazwa tygodnia ${k+1}"><label class="row dl"><input type="checkbox" data-cwd ${w.deload?"checked":""}><span class="small">Deload</span></label><button class="btn sm ghost" data-cwrm="${k}" aria-label="Usuń tydzień">✕</button></div>
+      ${w.g.map((x,q)=>`<div class="cgrp" data-cgi="${q}">${inp("s","Serie",x.s,"numeric")}${inp("r","Powt.",x.r,"numeric")}${inp("v",pct?"% maksa":"kg",x.v)}${inp("rir","RIR",x.rir,"numeric")}<label class="field plus"><span class="label">+</span><input type="checkbox" data-cgp ${x.plus?"checked":""} aria-label="Ile dasz radę"></label><div class="small muted num cgt"><span data-cgt="${k}.${q}"></span>${w.g.length>1?`<button class="btn sm ghost" data-cgrm="${k}.${q}">Usuń</button>`:""}</div></div>`).join("")}
+      <div class="row"><button class="btn sm ghost" data-cgadd="${k}">+ Inne serie w tym tygodniu</button></div></div>`).join("")}</div>
+    <div class="row"><button class="btn sm" data-cwadd>+ Tydzień</button><button class="btn sm" data-cyccopy>Użyj tych tygodni w reszcie dnia</button></div>
+  </div></div>`;
+  $("#modal-root .sheet").scrollTop = top; cyclePreview();
+}
+function cyclePreview(){
+  const pe = cycEx(), cy = pe.cycle, now = cycleAt(pe, today());
+  cy.weeks.forEach((w,k) => w.g.forEach((x,q) => { const el = $(`[data-cgt="${k}.${q}"]`); if(el) el.textContent = `= ${x.s||0} × ${x.r||0}${x.plus?"+":""} przy ${fmtKg(cy.unit==="kg" ? x.v||0 : roundLoad(now.max*(x.v||0)/100))} kg`; }));
+}
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-cyc],[data-cycclose],[data-cyctpl],[data-cycmax],[data-cycnow],[data-cwrm],[data-cwadd],[data-cgadd],[data-cgrm],[data-cyccopy]"); if(!el) return;
+  const d = el.dataset;
+  if(d.cyc){ openCycle(...d.cyc.split(".").map(Number)); return; }
+  if("cycclose" in d){ CYC = null; $("#modal-root").innerHTML = ""; render(); return; }
+  const pe = cycEx(); if(!pe) return; const cy = pe.cycle;
+  if(d.cyctpl){ const c = CYCLES[d.cyctpl]; cy.weeks = cycleWeeks(d.cyctpl); cy.unit = "%"; cy.start = mondayOf(today()); cy.max = roundLoad(guessMax(pe)*(c.tm||1)); if(c.tm) toast("5/3/1 liczy od 90% maksa, więc tak go ustawiłem"); }
+  else if("cycmax" in d) setCycleMax(pe, guessMax(pe));
+  else if("cycnow" in d){ cy.max = cycleAt(pe, today()).max; cy.start = mondayOf(today()); }
+  else if(d.cwrm){ if(cy.weeks.length<2){ toast("Cykl musi mieć co najmniej jeden tydzień."); return; } cy.weeks.splice(+d.cwrm, 1); }
+  else if("cwadd" in d){ const l = cy.weeks[cy.weeks.length-1]; cy.weeks.push({ name:`Tydzień ${cy.weeks.length+1}`, deload:false, g:l.g.map(x=>({...x})) }); }
+  else if(d.cgadd){ const g = cy.weeks[+d.cgadd].g; g.push({ ...g[g.length-1] }); }
+  else if(d.cgrm){ const [k,q] = d.cgrm.split(".").map(Number); cy.weeks[k].g.splice(q, 1); }
+  else if("cyccopy" in d){
+    if(cy.unit==="kg"){ toast("Kopiowanie działa dla cykli w % maksa."); return; }
+    let n = 0; for(const o of S.plan.days[CYC.di].exercises) if(o!==pe && typeOf(o)==="weight" && o.prog!=="cycle"){ o.prog = "cycle"; o.cycle = Object.assign(newCycle(o), { start:cy.start, weeks:JSON.parse(JSON.stringify(cy.weeks)) }); n++; }
+    toast(n ? `Cykl dodany do ${n} ${plural(n,"ćwiczenia","ćwiczeń","ćwiczeń")}` : "Pozostałe ćwiczenia mają już swój cykl albo nie używają kg.");
+  }
+  touchPlan(); drawCycle();
+});
+/* The field shows today's max, which may already include raises from finished cycles. */
+function setCycleMax(pe, v){ const now = cycleAt(pe, today()); pe.cycle.max = (pe.cycle.max||0) + v - now.max; }
+document.addEventListener("input", e => {
+  const t = e.target, pe = CYC && cycEx(); if(!pe || !t.closest("#modal-root")) return;
+  const cy = pe.cycle, d = t.dataset, wEl = t.closest("[data-cw]"), w = wEl && cy.weeks[+wEl.dataset.cw], gEl = t.closest("[data-cgi]"), g = gEl && w.g[+gEl.dataset.cgi];
+  if(d.cy==="max") setCycleMax(pe, num(t.value) ?? 0);
+  else if(d.cy==="inc"){ const m = cycleAt(pe, today()).max; cy.inc = num(t.value) ?? 0; if(cy.unit!=="kg") setCycleMax(pe, m); }
+  else if(d.cy==="start"){ if(!t.value) return; cy.start = mondayOf(t.value); }
+  else if(d.cy==="unit"){ const m = cycleAt(pe, today()).max; cy.weeks.forEach(k=>k.g.forEach(x=>{ x.v = t.value==="kg" ? roundLoad(m*(x.v||0)/100) : m ? Math.round((x.v||0)/m*200)/2 : 0; })); cy.max = m; cy.unit = t.value; cy.start = mondayOf(today()); touchPlan(); drawCycle(); return; }
+  else if("cwn" in d) w.name = t.value;
+  else if("cwd" in d){ w.deload = t.checked; wEl.classList.toggle("deload", t.checked); }
+  else if("cgp" in d) g.plus = t.checked;
+  else if(d.cg) g[d.cg] = d.cg==="rir" ? num(t.value) : Math.max(0, num(t.value) ?? 0);
+  else return;
+  touchPlan(); cyclePreview();
+});
 function viewPlan(){
   const st = S.settings;
   return `
@@ -992,6 +1131,7 @@ function viewPlan(){
     <p class="small muted" style="margin:0">Ustaw serie i zakres powtórzeń. Gdy zrobisz wszystkie serie na „cel powt.”, aplikacja podpowie więcej kg albo słabszą gumę. Ćwiczenia na czas, np. stanie na rękach, liczą sekundy, technikę i ciężkość.</p>
     <p class="small muted" style="margin:0">Dwa ćwiczenia z tą samą pozycją (np. A: wyciskanie i A: OHP) są wymienne. Aplikacja na zmianę wybiera to, które robiłeś dawniej, a na treningu możesz je zamienić ręcznie. Progres liczy się po nazwie ćwiczenia, więc ćwiczenie o tej samej nazwie ma wspólną historię we wszystkich planach.</p>
   </section>
+  ${cycleSchedule()}
   ${S.plan.days.map((d,di)=>`
   <section class="card" data-day="${di}">
     <div class="row between"><label class="field" style="flex:1;max-width:320px"><span class="label">Nazwa dnia</span><input type="text" data-pd="name" value="${esc(d.name)}"></label>
@@ -1354,7 +1494,7 @@ document.addEventListener("click", async e => {
   if(d.more){ UI.openSet = UI.openSet===d.more ? null : d.more; rerenderEx(+d.more.split(".")[0]); return; }
   if(d.step){ const [i,j,f,dir] = d.step.split("."); const { w, ex, s } = setAt(`${i}.${j}`);
     const inc = f==="w" ? (ex.inc||2.5) : f==="sec" ? 5 : 1;
-    if(s[f]==null) s[f] = f==="r" ? (ex.goalReps||ex.repMax||8) : f==="sec" ? (ex.secGoal||20) : 0;
+    if(s[f]==null) s[f] = f==="r" ? (s.goal||ex.goalReps||ex.repMax||8) : f==="sec" ? (ex.secGoal||20) : 0;
     else s[f] = Math.max(0, Math.round((s[f] + (+dir)*inc)*100)/100);
     const row = t.closest("[data-set]"); row.querySelector(`[data-sf="${f}"]`).value = s[f];
     if(f==="w") carryForward(+i, +j, "w");
@@ -1363,7 +1503,7 @@ document.addEventListener("click", async e => {
   if(d.check){ const { w, ex, s, i } = setAt(d.check); const ty = typeOf(ex);
     if(setDone(ex, s)){ if(ty==="time") s.sec = null; else s.r = null; }
     else if(ty==="time") s.sec = s.sec || ex.secGoal || 1;
-    else s.r = s.r || ex.goalReps || ex.repMax || 1;
+    else s.r = s.r || s.goal || ex.goalReps || ex.repMax || 1;
     touchWorkout(w); rerenderEx(i); updateProgress(); return; }
   if("textentry" in d){ openTextEntry(); return; }
   if("teclose" in d){ $("#modal-root").innerHTML = ""; return; }
@@ -1420,7 +1560,7 @@ document.addEventListener("input", e => {
   if(d.wf){ const w = S.workouts[UI.activeId]; w[d.wf] = t.value; touchWorkout(w); if(d.wf==="date"){ w.exercises.forEach((_,i)=>refreshEx(i)); } return; }
   if(d.pd){ const di = +t.closest("[data-day]").dataset.day; S.plan.days[di].name = t.value; touchPlan(); return; }
   if(d.pe){ const [di,ei] = t.closest("[data-pex]").dataset.pex.split(".").map(Number); const ex = S.plan.days[di].exercises[ei]; ex[d.pe] = (d.pe==="name"||d.pe==="prog"||d.pe==="type"||d.pe==="slot"||d.pe==="tempo"||d.pe==="incUnit") ? t.value : (num(t.value) ?? 0);
-    if(d.pe==="prog"||d.pe==="incUnit"){ touchPlan(); render(); return; }
+    if(d.pe==="prog"||d.pe==="incUnit"){ const fresh = t.value==="cycle" && !ex.cycle; if(fresh) ex.cycle = newCycle(ex); touchPlan(); render(); if(fresh) openCycle(di, ei); return; }
     if(d.pe==="type"){ if(t.value==="time"){ ex.secGoal = ex.secGoal||20; ex.secInc = ex.secInc||5; } if(t.value==="band" && ex.band==null) ex.band = 0; touchPlan(); render(); return; }
     touchPlan(); return; }
   if(d.bf){ const k = +t.closest("[data-band]").dataset.band; S.settings.bands[k][d.bf] = t.value; S.settings.updatedAt = Date.now(); saveLocal(); queueAthlete(); return; }
