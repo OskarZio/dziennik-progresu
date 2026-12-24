@@ -397,20 +397,51 @@ async function signIn(mode){
   if(mode==="up" && !r.data.session){ msg.textContent = "Konto założone. Potwierdź adres w mailu, potem się zaloguj."; return; }
   toast("Zalogowano"); render();
 }
-/* Videos go to a private Storage bucket under the user's own folder. */
-const VIDEO_LIMIT = 50*1024*1024;
-async function uploadVideo(key, file){
-  if(!Sync.sb || !Sync.uid || file.size > VIDEO_LIMIT) return null;
-  const path = `${Sync.uid}/${key}`;
-  const r = await Sync.sb.storage.from("videos").upload(path, file, { contentType:file.type || "video/mp4", upsert:true });
-  return r.error ? null : path;
+/* The clip itself stays in the phone's gallery. The log keeps only a small thumbnail, the file name, length and dates,
+   so nothing is copied into the database or a second time onto the device. A web page cannot reopen a gallery item
+   on its own, so after a reload the person picks it again. Clips added before this change still play from where they are. */
+function readVideo(url){
+  return new Promise(res => {
+    const v = document.createElement("video"); let done = false;
+    const end = o => { if(done) return; done = true; clearTimeout(tm); v.removeAttribute("src"); v.load(); res(o); };
+    const dur = () => isFinite(v.duration) ? Math.round(v.duration) : null;
+    const tm = setTimeout(() => end({ thumb:null, dur:dur() }), 6000);
+    v.muted = true; v.playsInline = true; v.preload = "auto"; v.setAttribute("playsinline","");
+    v.onerror = () => end({ thumb:null, dur:null });
+    v.onloadeddata = () => { v.currentTime = Math.min(0.5, (v.duration||1)/2); };
+    v.onseeked = () => { let thumb = null; try{ const c = document.createElement("canvas"), k = 120/Math.max(v.videoWidth, v.videoHeight);
+        c.width = Math.round(v.videoWidth*k); c.height = Math.round(v.videoHeight*k); c.getContext("2d").drawImage(v,0,0,c.width,c.height); thumb = c.toDataURL("image/jpeg", .6); }catch(e){}
+      end({ thumb, dur:dur() }); };
+    v.src = url; v.load();
+  });
 }
-function removeVideo(v){ if(v){ vdel(v.key); if(v.remote && Sync.sb) Sync.sb.storage.from("videos").remove([v.remote]); } }
+function linkFile(v, f){ if(VDB.urls[v.key]) URL.revokeObjectURL(VDB.urls[v.key]); VDB.files[v.key] = f; return (VDB.urls[v.key] = URL.createObjectURL(f)); }
+const fmtStamp = ms => new Date(ms).toLocaleString("pl-PL", { day:"numeric", month:"long", year:"numeric", hour:"2-digit", minute:"2-digit" });
+function videoInfo(v){
+  const when = v.shot ? `Nagrany ${fmtStamp(v.shot)}` : v.at ? `Dodany ${fmtStamp(v.at)}` : "";
+  return [when, v.dur!=null ? `${Math.floor(v.dur/60)}:${String(v.dur%60).padStart(2,"0")}` : "", v.name].filter(Boolean).map(esc).join(" · ");
+}
+function videoTools(s, id){
+  const v = s.video;
+  if(!v) return `<label class="btn sm">${ICON.cam} Dodaj film<input type="file" accept="video/*" data-video="${id}" hidden></label>`;
+  const card = v.gallery ? `<div class="vid-card">${v.thumb ? `<img src="${esc(v.thumb)}" alt="Miniatura filmu">` : ""}<span class="small muted">${videoInfo(v)}</span></div>` : "";
+  const fresh = VDB.files[v.key] ? `<button class="btn sm" data-savevid="${id}">Zapisz film w telefonie</button><span class="small muted">Tylko jeśli nagrałeś go przez aplikację. Film wybrany ze Zdjęć już tam jest.</span>` : "";
+  return `${card}<button class="btn sm" data-sticker="${id}">${ICON.cam} Film i naklejka</button><button class="btn sm ghost danger" data-rmvid="${id}">${v.gallery ? "Odepnij film" : "Usuń film"}</button>${v.gallery ? fresh : `<span class="chip">${v.remote ? "w chmurze" : "w aplikacji"}</span>`}`;
+}
+function openFindVideo(i, j){
+  const v = S.workouts[UI.activeId].exercises[i].sets[j].video;
+  $("#modal-root").innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Film w galerii"><div class="sheet te">
+    <div class="row between"><h2>Film jest w Zdjęciach</h2><button class="btn sm ghost" data-teclose aria-label="Zamknij">✕</button></div>
+    <div class="vid-card big">${v.thumb ? `<img src="${esc(v.thumb)}" alt="Miniatura filmu">` : ""}<span>${videoInfo(v)}</span></div>
+    <p class="small muted" style="margin:0">Dotknij przycisku i wskaż ten film. Poznasz go po miniaturze i dacie. W aplikacji Zdjęcia możesz też wyszukać datę nagrania.</p>
+    <div class="row"><label class="btn primary">Wybierz z galerii<input type="file" accept="video/*" data-relink="${i}.${j}" hidden></label><button class="btn ghost" data-teclose>Anuluj</button></div>
+  </div></div>`;
+}
+function removeVideo(v){ if(v){ if(VDB.urls[v.key]) URL.revokeObjectURL(VDB.urls[v.key]); delete VDB.urls[v.key]; delete VDB.files[v.key]; if(v.gallery) return; vdel(v.key); if(v.remote && Sync.sb) Sync.sb.storage.from("videos").remove([v.remote]); } }
 
 /* ---------- local video store (IndexedDB) ---------- */
-const VDB = { db:null, urls:{} };
+const VDB = { db:null, urls:{}, files:{} };
 function vdb(){ return VDB.db || (VDB.db = new Promise((res, rej) => { try{ const r = indexedDB.open("dp-videos",1); r.onupgradeneeded=()=>r.result.createObjectStore("v"); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }catch(e){ rej(e); } })); }
-async function vput(key, blob){ const db = await vdb(); return new Promise((res,rej)=>{ const t=db.transaction("v","readwrite"); t.objectStore("v").put(blob,key); t.oncomplete=()=>res(); t.onerror=()=>rej(t.error); }); }
 async function vget(key){ try{ const db = await vdb(); return await new Promise((res)=>{ const r=db.transaction("v").objectStore("v").get(key); r.onsuccess=()=>res(r.result||null); r.onerror=()=>res(null); }); }catch(e){ return null; } }
 async function vdel(key){ try{ const db = await vdb(); db.transaction("v","readwrite").objectStore("v").delete(key); }catch(e){} }
 async function videoUrl(v){
@@ -800,8 +831,7 @@ function setRow(ex, s, i, j){
     <div class="no num">${j+1}</div>
     <button class="btn hs-done ${done?"on":""}" data-hsdone="${i}.${j}" aria-pressed="${done}">${done?"✓ Seria zrobiona":"Zaznacz serię"}</button>
     <div class="full set-tools">
-      ${s.video ? `<button class="btn sm" data-sticker="${i}.${j}">${ICON.cam} Film i naklejka</button><button class="btn sm ghost danger" data-rmvid="${i}.${j}">Usuń film</button>`
-        : `<label class="btn sm">${ICON.cam} Dodaj film<input type="file" accept="video/*" data-video="${i}.${j}" hidden></label>`}
+      ${videoTools(s, `${i}.${j}`)}
       ${s.video && s.insta && s.insta.ok ? '<span class="chip up">🎥 Na Insta</span>' : ""}
     </div>
   </div>`;
@@ -820,8 +850,7 @@ function setRow(ex, s, i, j){
 function setExtras(ex, s, i, j){
   const t = typeOf(ex);
   if(t==="hs" || !S.settings.details) return `<div class="full set-tools">
-      ${s.video ? `<button class="btn sm" data-sticker="${i}.${j}">${ICON.cam} Film i naklejka</button><button class="btn sm ghost danger" data-rmvid="${i}.${j}">Usuń film</button>`
-        : `<label class="btn sm">${ICON.cam} Dodaj film<input type="file" accept="video/*" data-video="${i}.${j}" hidden></label>`}
+      ${videoTools(s, `${i}.${j}`)}
       ${s.video && s.insta && s.insta.ok ? '<span class="chip up">🎥 Na Insta</span>' : ""}</div>`;
   return `
     <div class="full set-extra">
@@ -829,8 +858,7 @@ function setExtras(ex, s, i, j){
       <label class="field"><span class="label">${t==="time"?"Ciężkość (1–10)":"Zmęczenie po serii"}</span><span class="fat"><input type="range" min="1" max="10" step="1" data-sf="fat" value="${s.fat??5}"><output class="num">${s.fat==null?"–":s.fat+"/10"}</output></span></label>
     </div>
     <div class="full set-tools">
-      ${s.video ? `<button class="btn sm" data-sticker="${i}.${j}">${ICON.cam} Film i naklejka</button><button class="btn sm ghost danger" data-rmvid="${i}.${j}">Usuń film</button>${s.video.remote?'<span class="chip accent">w chmurze</span>':'<span class="chip">na tym urządzeniu</span>'}`
-        : `<label class="btn sm">${ICON.cam} Dodaj film<input type="file" accept="video/*" data-video="${i}.${j}" hidden></label>`}
+      ${videoTools(s, `${i}.${j}`)}
       ${s.video && s.insta && s.insta.ok ? '<span class="chip up" title="Film nadaje się na Instagrama">🎥 Na Insta</span>' : ""}
       <button class="btn sm ghost" data-note="${i}.${j}">${s.note?"Uwagi ✎":"+ Uwagi techniczne"}</button>
     </div>
@@ -1021,7 +1049,7 @@ function viewSettings(){
   </section>
   <section class="card">
     <h3>Kopia zapasowa</h3>
-    <p class="small muted" style="margin:0">Treningi zapisują się na tym urządzeniu${Sync.uid?" i na Twoim koncie, więc są też na iPhonie i komputerze":""}. Filmy zostają na urządzeniu, na którym je dodałeś${Sync.uid?", a te do 50 MB wysyłają się też na konto":""}.</p>
+    <p class="small muted" style="margin:0">Treningi zapisują się na tym urządzeniu${Sync.uid?" i na Twoim koncie, więc są też na iPhonie i komputerze":""}. Filmy zostają w Zdjęciach na telefonie. Aplikacja pamięta tylko miniaturę i datę, więc nie zajmują miejsca w bazie.</p>
     <div class="row"><button class="btn" data-export>Pobierz kopię (JSON)</button><label class="btn">Wczytaj kopię<input type="file" accept="application/json,.json" id="import" hidden></label></div>
   </section>`;
 }
@@ -1186,7 +1214,7 @@ const STICK = { styles:["Tablica","Taśma","Minimal"], pos:["Dół","Góra"] };
 async function openSticker(i, j){
   const w = S.workouts[UI.activeId]; const ex = w.exercises[i]; const s = ex.sets[j];
   const url = await videoUrl(s.video);
-  if(!url){ toast("Tego filmu nie ma na tym urządzeniu."); return; }
+  if(!url){ if(s.video.gallery) openFindVideo(i, j); else toast("Tego filmu nie ma na tym urządzeniu."); return; }
   const prevBest = Math.max(0, ...liveWorkouts().filter(x=>x.id!==w.id && x.date<=w.date).flatMap(x=>x.exercises.filter(e=>keyOf(e)===keyOf(ex))).map(e=>exStats(e).top));
   const isPR = setValue(ex, s) > prevBest && prevBest>0;
   const tt = typeOf(ex), mainTxt = tt==="hs" ? `Seria ${j+1}` : tt==="time" ? `${fmtKg(s.sec)} s` : tt==="band" ? `${bandName(s.b)} guma × ${s.r??"?"}` : `${fmtKg(s.w)} kg × ${s.r??"?"}`;
@@ -1258,7 +1286,7 @@ async function openSticker(i, j){
   $("#stk-rec").onclick = () => recordWithSticker(vid, cv, loop, `${slug(ex.name)}-${w.date}-seria${j+1}`);
   // Instagram check: automatic signals from the log + things only you can judge on the clip.
   const auto = [
-    ["Technika oceniona na 4–5", (s.rate||0)>=4],
+    ...(S.settings.details ? [["Technika oceniona na 4–5", (s.rate||0)>=4]] : []),
     tt==="hs" ? ["Seria zaznaczona jako zrobiona", !!s.ok] : tt==="time" ? ["Wytrzymany cel czasu", (s.sec||0) >= (ex.secGoal||0)] : ["Seria zrobiona w pełnym zakresie (≥ dolny cel powt.)", (s.r||0)>=ex.repMin],
     [tt==="time"?"Czas co najmniej taki jak ostatnio":tt==="band"?"Guma nie mocniejsza niż ostatnio":"Ciężar co najmniej taki jak ostatnio", setValue(ex,s) >= (previousEx(keyOf(ex), w.date, w.id) ? exStats(previousEx(keyOf(ex), w.date, w.id).ex).top : 0)],
   ];
@@ -1344,7 +1372,8 @@ document.addEventListener("click", async e => {
   if(d.hsdone){ const { w, s, i } = setAt(d.hsdone); s.ok = !s.ok; touchWorkout(w); rerenderEx(i); updateProgress(); return; }
   if(d.rate){ const p = t.closest("[data-set]").dataset.set; const { w, s, i } = setAt(p); s.rate = s.rate===+d.rate ? null : +d.rate; touchWorkout(w); t.parentNode.querySelectorAll("button").forEach(b=>b.classList.toggle("on", +b.dataset.rate===s.rate)); refreshEx(i); return; }
   if(d.note){ UI.noteOpen = d.note; rerenderEx(+d.note.split(".")[0]); const ta = document.querySelector(`[data-set="${d.note}"] textarea`); if(ta) ta.focus(); return; }
-  if(d.rmvid){ const { w, s, i } = setAt(d.rmvid); if(s.video){ removeVideo(s.video); s.video = null; s.insta = null; } touchWorkout(w); rerenderEx(i); return; }
+  if(d.rmvid){ const { w, s, i } = setAt(d.rmvid); if(s.video){ const g = s.video.gallery; removeVideo(s.video); s.video = null; s.insta = null; if(g) toast("Film odpięty. W Zdjęciach nic się nie zmieniło."); } touchWorkout(w); rerenderEx(i); return; }
+  if(d.savevid){ const { s } = setAt(d.savevid), f = VDB.files[s.video.key]; if(f) saveFile(f.name || "film.mov", f); return; }
   if(d.sticker){ const [i,j] = d.sticker.split(".").map(Number); openSticker(i,j); return; }
   // plan
   if(d.addday != null && "addday" in d){ S.plan.days.push({ id:"d-"+uid(), name:"Nowy dzień", exercises:[] }); touchPlan(); render(); return; }
@@ -1413,14 +1442,19 @@ document.addEventListener("change", async e => {
   if(t.id==="stat-day"){ UI.statDay = t.value; render(); return; }
   if(t.dataset.video){
     const f = t.files && t.files[0]; if(!f) return;
-    const { w, s, i } = setAt(t.dataset.video);
-    const key = "v-"+uid();
-    try{ await vput(key, f); }catch(err){ toast("Nie udało się zapisać filmu na urządzeniu."); return; }
-    s.video = { key, name:f.name, size:f.size, type:f.type };
-    touchWorkout(w); rerenderEx(i); toast("Film dodany");
-    try{ const path = await uploadVideo(key, f); if(path){ s.video.remote = path; touchWorkout(w); if(UI.activeId===w.id && !document.activeElement.matches("input,textarea")) rerenderEx(i); } }
-    catch(err){ /* stays local only */ }
+    const { w, s, i } = setAt(t.dataset.video), id = t.dataset.video, now = Date.now();
+    const v = { key:"v-"+uid(), gallery:true, name:f.name, size:f.size, type:f.type, at:now };
+    // iOS may stamp a picked file with the current time, so only an older date counts as when it was shot.
+    if(f.lastModified && now - f.lastModified > 120000) v.shot = f.lastModified;
+    const url = linkFile(v, f);
+    s.video = v; UI.openSet = id; touchWorkout(w); rerenderEx(i); toast("Film podpięty do serii");
+    Object.assign(v, await readVideo(url));
+    if(s.video===v){ touchWorkout(w); if(UI.activeId===w.id && UI.tab==="train" && !document.activeElement.matches("input,textarea")) rerenderEx(i); }
     return;
+  }
+  if(t.dataset.relink){
+    const f = t.files && t.files[0]; if(!f) return;
+    const { s, i, j } = setAt(t.dataset.relink); linkFile(s.video, f); $("#modal-root").innerHTML = ""; rerenderEx(i); openSticker(i, j); return;
   }
   if(t.id==="import"){
     const f = t.files && t.files[0]; if(!f) return;

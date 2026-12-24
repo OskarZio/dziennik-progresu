@@ -33,7 +33,7 @@ Otwórz adres w Safari, dotknij **Udostępnij**, potem **Do ekranu początkowego
 ## Jak przechowywane są dane
 
 - Każde urządzenie trzyma swoją kopię w przeglądarce, więc aplikacja działa bez internetu. Po zalogowaniu dane synchronizują się z Supabase, a przy konflikcie wygrywa nowsza zmiana.
-- Filmy zapisują się na urządzeniu, na którym je dodano. Pliki do 50 MB trafiają też do prywatnego folderu w Supabase Storage. Darmowy plan ma 1 GB miejsca.
+- Filmy zostają w galerii telefonu. Dziennik zapisuje tylko miniaturę, nazwę, długość i datę. Filmy dodane przed tą zmianą zostają tam, gdzie były (urządzenie lub prywatny folder w Supabase Storage).
 - Brat widzi tylko twoje imię i podsumowanie osiągnięć, nie twoje treningi ani filmy.
 - Kopię zapasową w JSON pobierzesz w zakładce **Razem**.
 
