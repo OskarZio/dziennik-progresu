@@ -583,6 +583,7 @@ function dayForecast(day, date){
 const WD = ["Pn","Wt","Śr","Cz","Pt","So","Nd"];
 const WDL = ["Poniedziałek","Wtorek","Środa","Czwartek","Piątek","Sobota","Niedziela"];
 let CAL_UNDO = null;
+const calSnap = () => JSON.stringify({ cal:S.plan.cal||{}, week:S.plan.calWeek||null });
 /* Which training belongs to which weekday (0 = Monday): a plan day id, "auto" (next in turn) or "" (rest). */
 function calWeek(){
   const w = S.plan.calWeek, spread = { 1:[0], 2:[0,3], 3:[0,2,4], 4:[0,1,3,4], 5:[0,1,2,3,4], 6:[0,1,2,3,4,5] }[S.plan.days.length] || [0,1,2,3,4,5,6];
@@ -623,14 +624,14 @@ function viewCalendar(){
     <p class="small muted" style="margin:0">Wybierz trening na każdy dzień tygodnia. „Po kolei” wstawia następny trening z planu.</p>
     <div class="cal-wd">${WDL.map((d,k)=>`<label class="${week[k]?"on":""}"><span>${d}</span><select data-calwd="${k}"><option value="">Wolne</option>${S.plan.days.map(o=>`<option value="${esc(o.id)}" ${week[k]===o.id?"selected":""}>${esc(o.name)}</option>`).join("")}<option value="auto" ${week[k]==="auto"?"selected":""}>Po kolei</option></select></label>`).join("")}</div>
     <div class="set-grid"><label class="field"><span class="label">Od dnia</span><input type="date" id="cal-from" min="${t}" value="${from}"></label><label class="field"><span class="label">Ile tygodni</span><input type="text" data-num inputmode="numeric" id="cal-weeks" value="${weeks}"></label></div>
-    <div class="row"><button class="btn primary" data-calfill>Rozłóż w kalendarzu</button>${CAL_UNDO?`<button class="btn" data-calundo>Cofnij</button>`:""}</div>
-    <p class="small muted" style="margin:0">Zastąpi to treningi już zaplanowane w tym okresie. Zrobione treningi zostają.</p>
+    <div class="row"><button class="btn primary" data-calfill>Rozłóż w kalendarzu</button>${CAL_UNDO?`<button class="btn" data-calundo>Cofnij</button>`:""}<button class="btn ghost danger" data-calreset>Resetuj kalendarz</button></div>
+    <p class="small muted" style="margin:0">Zastąpi to treningi już zaplanowane w tym okresie. Reset usuwa wszystkie zaplanowane treningi i układ tygodnia. Zrobione treningi zawsze zostają.</p>
   </section>`;
 }
 function calFill(){
   const week = calWeek(), t = today(), from = UI.calFrom && UI.calFrom>=t ? UI.calFrom : t, weeks = UI.calWeeks || 8;
   if(!week.some(Boolean)){ toast("Wybierz trening przynajmniej na jeden dzień tygodnia."); return; }
-  CAL_UNDO = JSON.stringify(S.plan.cal||{});
+  CAL_UNDO = calSnap();
   const ws = liveWorkouts(), end = addDays(from, weeks*7); let k = 0;
   // carry on the rotation after the last training done or planned before the start
   const before = Object.keys(S.plan.cal||{}).filter(d=>d<from && d>=t).sort().pop(), lastW = ws.filter(w=>!w.sample && planDay(w.dayId) && w.date<=from).pop();
@@ -645,13 +646,14 @@ function calFill(){
   toast(`Zaplanowano ${n} ${plural(n,"trening","treningi","treningów")}`);
 }
 document.addEventListener("click", e => {
-  const el = e.target.closest("[data-calsel],[data-calmon],[data-calgo],[data-caladd],[data-calrm],[data-calstart],[data-calfill],[data-calundo]"); if(!el) return;
+  const el = e.target.closest("[data-calsel],[data-calmon],[data-calgo],[data-caladd],[data-calrm],[data-calstart],[data-calfill],[data-calundo],[data-calreset]"); if(!el) return;
   const d = el.dataset;
   if(d.calsel){ UI.calSel = d.calsel; UI.calMonth = d.calsel.slice(0,7); }
   else if(d.calmon){ const c = new Date((UI.calMonth || (UI.calSel||today()).slice(0,7))+"-15T12:00:00"); c.setMonth(c.getMonth() + +d.calmon); UI.calMonth = c.toISOString().slice(0,7); }
   else if(d.calgo){ UI.tab = "cal"; UI.calSel = d.calgo; UI.calMonth = null; }
   else if("calfill" in d){ calFill(); return; }
-  else if("calundo" in d){ S.plan.cal = JSON.parse(CAL_UNDO); CAL_UNDO = null; touchPlan(); toast("Przywrócono poprzedni kalendarz"); }
+  else if("calreset" in d){ CAL_UNDO = calSnap(); S.plan.cal = {}; S.plan.calWeek = WD.map(()=>""); touchPlan(); toast("Kalendarz wyczyszczony. Możesz to cofnąć."); }
+  else if("calundo" in d){ const o = JSON.parse(CAL_UNDO); S.plan.cal = o.cal; if(o.week) S.plan.calWeek = o.week; else delete S.plan.calWeek; CAL_UNDO = null; touchPlan(); toast("Przywrócono poprzedni kalendarz"); }
   else {
     const [date, id] = (d.caladd||d.calrm||d.calstart).split("|");
     if(d.caladd) calSet(date, calOn(date).concat(id));
